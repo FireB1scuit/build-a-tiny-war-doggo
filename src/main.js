@@ -231,7 +231,7 @@ function drawPose() {
     block('Ready-made poses', el('div', { class: 'chips' }, POSES.map((p) => el('button', { onclick: () => edit(makePose(p.id, state.build)) }, p.label))),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => edit(mirrorPose(state.pose, state.build)) }, 'Swap left and right'), el('button', { class: 'btn', onclick: () => edit(makePose('stand', state.build)) }, 'Reset everything'))),
     block('While posing', toggle('plant', 'Feet stay put when the body moves'), toggle('stand', 'Keep the robot standing on the mat'),
-      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: showBalance, onchange: (e) => { showBalance = e.target.checked; refresh(); } }), 'Show the balance point'),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: showBalance, onchange: (e) => { showBalance = e.target.checked; refresh(); } }), 'Show the balance point and 250 mm base'),
       el('p', { class: 'hint' }, 'Balance is worked out from the volume of every part, in one kind of plastic. Uneven infill, heavy paint or a base will shift it.')),
   ]);
 }

@@ -10,7 +10,7 @@ Pose and customise a Warhound kit in the browser, then download it ready to prin
 - **Pose a whole limb:** drag or rotate a foot on all three axes and the hip, both knees and the ankle follow. Drag the body and the feet stay planted.
 - **Pose a single joint:** click any part to turn just that joint. Front toes bend at two joints and rear toes at one, and the toe pistons swivel on their end blocks and slide to match.
 - **Toes move by themselves:** they press flat on the mat as the foot tilts and curl when it lifts. Move a toe yourself and that foot keeps your setting until you tick the box again.
-- **Check the balance:** a marker on the mat shows where the robot's weight falls, and a note says whether it stands, only just stands or falls over.
+- **Check the balance:** a marker on the mat shows where the robot's weight falls, and a note says whether it stands, only just stands or falls over. A 250 mm circle centred on that marker shows where a round base would sit.
 - **Print:** download one piece, sub-assemblies (legs, torso, head, weapons), the robot with its armour panels separate, or the full kit. You can also choose the cuts yourself.
 
 Joint limits are measured from the parts themselves: each joint stops where two parts would collide, or where a piston would bottom out or run into a part. The ankle's three turns share one limit, because together they reach the shin plate sooner. If limbs run into each other, the page highlights them.
