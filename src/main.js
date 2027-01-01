@@ -2,7 +2,7 @@ import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial, Color } from '
 import { loadPreviews, partMass } from './parts.js';
 import { RobotView, PALETTE } from './model.js';
 import { createScene, thumbnails } from './scene.js';
-import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, clampJoint } from './rig.js';
+import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, HOLD_KEYS, clampJoint } from './rig.js';
 import { Poser, TARGETS, targetFor, makeSole } from './poser.js';
 import { POSES, makePose, mirrorPose, levelFoot } from './poses.js';
 import { CUT_GROUPS, CUTS, PRINT_PRESETS, splitPieces } from './pieces.js';
@@ -35,6 +35,7 @@ function unpack(d) {
   state.build = b; state.pose = restPose();
   for (const j of JOINTS) if (Number.isFinite(d.p?.[j.id])) state.pose[j.id] = clampJoint(j.id, d.p[j.id], b);
   for (const k of BODY_KEYS) if (Number.isFinite(d.p?.[k])) state.pose[k] = Math.max(-100, Math.min(100, d.p[k]));
+  for (const k of HOLD_KEYS) state.pose[k] = d.p?.[k] ? 1 : 0;
   if (Array.isArray(d.c)) state.cuts = d.c.filter((c) => CUTS[c]);
   if (d.s >= 10 && d.s <= 400) state.scale = d.s;
   for (const k of Object.keys(PALETTE)) if (/^#[0-9a-f]{6}$/i.test(d.k?.[k])) state.colours[k] = d.k[k];
@@ -203,7 +204,7 @@ function slider(f, oninput, onend) {
   num.addEventListener('change', () => { if (num.value !== '' && Number.isFinite(+num.value)) { const v = Math.max(f.min, Math.min(f.max, +num.value)); range.value = v; num.value = show_(v); oninput(v); onend(); } num.blur(); });
   return { node: el('div', { class: 'slider' }, el('label', { for: id }, f.label), range, el('div', { class: 'num' }, num, el('span', {}, f.unit))), sync, id: f.id };
 }
-function syncFields() { if (!poser?.selected || tab !== 'pose') return; const s_ = poser.selected, lists = /^(foot|ankle)/.test(s_) ? [s_, `toes${s_.at(-1)}`] : [s_], v = new Map(lists.flatMap((k) => poser.read(k)).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); }
+function syncFields() { if (!poser?.selected || tab !== 'pose') return; const s_ = poser.selected, lists = /^(foot|ankle)/.test(s_) ? [s_, `toes${s_.at(-1)}`] : [s_], v = new Map(lists.flatMap((k) => poser.read(k)).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); const auto = $('#toe-auto'); if (auto) auto.checked = !state.pose[`leg${s_.at(-1)}.toeHold`]; }
 
 function drawPose() {
   const id = poser.selected, t = TARGETS[id], limb = poser.mode === 'limb';
@@ -222,7 +223,8 @@ function drawPose() {
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => { poser.reset(id); syncFields(); } }, `Reset ${t.foot ? 'foot' : t.body ? 'body' : 'joint'}`),
         t.foot && el('button', { class: 'btn', onclick: () => edit(levelFoot(state.pose, t.foot, state.build)) }, 'Flatten sole')))
       : block('Nothing selected', el('p', { class: 'hint' }, 'Click the robot or one of the round handles.')),
-    toes && block(TARGETS[toes].label, el('p', { class: 'hint' }, 'Each front toe bends at two joints, the rear toe at one. You can also click the dots on the foot.'), toeInputs.map((f) => f.node),
+    toes && block(TARGETS[toes].label, el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'toe-auto', checked: !state.pose[`leg${id.at(-1)}.toeHold`], onchange: (e) => { if (e.target.checked) poser.freeToes(id.at(-1)); else { state.pose[`leg${id.at(-1)}.toeHold`] = 1; commit(); } } }), 'Toes move by themselves'),
+      el('p', { class: 'hint' }, 'They press flat on the mat as the foot tilts and curl when it lifts. Moving a toe yourself, here or by its dot, turns this off for this foot.'), toeInputs.map((f) => f.node),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => { poser.reset(toes); syncFields(); } }, 'Reset toes'))),
     block('Ready-made poses', el('div', { class: 'chips' }, POSES.map((p) => el('button', { onclick: () => edit(makePose(p.id, state.build)) }, p.label))),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => edit(mirrorPose(state.pose, state.build)) }, 'Swap left and right'), el('button', { class: 'btn', onclick: () => edit(makePose('stand', state.build)) }, 'Reset everything'))),

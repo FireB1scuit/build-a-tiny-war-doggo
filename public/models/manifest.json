@@ -961,7 +961,7 @@
  },
  "mid-leg-l": {
   "source": "Mid Leg L x1.stl",
-  "sourceTriangles": 45876,
+  "sourceTriangles": 17940,
   "centre": [
    690.8382263183594,
    589.719482421875,
@@ -980,36 +980,84 @@
   ],
   "mass": {
    "solid": [
-    14271,
-    690.91,
-    589.44,
-    74.79
+    13590.25,
+    690.92,
+    589.8,
+    74.95
    ],
    "skin": [
-    6755.38,
-    690.89,
-    588.76,
-    75.42
+    6301.38,
+    690.9,
+    589.27,
+    75.88
    ]
   },
   "print": {
    "offset": 0,
-   "vbytes": 32460,
-   "ibytes": 17840,
-   "vertices": 7980,
-   "indices": 47388
+   "vbytes": 21157,
+   "ibytes": 11625,
+   "vertices": 5278,
+   "indices": 31296
   },
   "preview": {
    "offset": 392756,
-   "vbytes": 7238,
-   "ibytes": 3089,
-   "vertices": 1499,
-   "indices": 8502
+   "vbytes": 5254,
+   "ibytes": 2256,
+   "vertices": 1094,
+   "indices": 6192
+  }
+ },
+ "mid-leg-l-tube": {
+  "source": "Mid Leg L x1.stl",
+  "sourceTriangles": 27936,
+  "centre": [
+   690.742919921875,
+   582.4852294921875,
+   70.53660011291504
+  ],
+  "scale": 0.0002665694197143849,
+  "min": [
+   682.0082397460938,
+   578.341796875,
+   63.286006927490234
+  ],
+  "max": [
+   699.4776000976562,
+   586.628662109375,
+   77.78719329833984
+  ],
+  "mass": {
+   "solid": [
+    756,
+    690.71,
+    582.46,
+    72.16
+   ],
+   "skin": [
+    714.38,
+    690.72,
+    582.45,
+    71.94
+   ]
+  },
+  "print": {
+   "offset": 0,
+   "vbytes": 13103,
+   "ibytes": 6253,
+   "vertices": 2775,
+   "indices": 16530
+  },
+  "preview": {
+   "offset": 400266,
+   "vbytes": 2355,
+   "ibytes": 878,
+   "vertices": 418,
+   "indices": 2388
   }
  },
  "mid-leg-r": {
   "source": "Mid Leg R x1.stl",
-  "sourceTriangles": 45876,
+  "sourceTriangles": 17940,
   "centre": [
    555.8361511230469,
    591.171875,
@@ -1028,31 +1076,79 @@
   ],
   "mass": {
    "solid": [
-    14271.25,
-    555.91,
-    590.89,
-    71.12
+    13590.25,
+    555.92,
+    591.25,
+    71.28
    ],
    "skin": [
-    6755.63,
-    555.89,
-    590.22,
-    71.75
+    6301.38,
+    555.9,
+    590.72,
+    72.21
    ]
   },
   "print": {
    "offset": 0,
-   "vbytes": 32439,
-   "ibytes": 17783,
-   "vertices": 7974,
-   "indices": 47352
+   "vbytes": 21158,
+   "ibytes": 11643,
+   "vertices": 5279,
+   "indices": 31302
   },
   "preview": {
-   "offset": 403083,
-   "vbytes": 7246,
-   "ibytes": 3117,
-   "vertices": 1513,
-   "indices": 8586
+   "offset": 403499,
+   "vbytes": 5242,
+   "ibytes": 2270,
+   "vertices": 1098,
+   "indices": 6216
+  }
+ },
+ "mid-leg-r-tube": {
+  "source": "Mid Leg R x1.stl",
+  "sourceTriangles": 27936,
+  "centre": [
+   555.7408447265625,
+   583.9376220703125,
+   66.8647403717041
+  ],
+  "scale": 0.0002665694197143849,
+  "min": [
+   547.0061645507812,
+   579.794189453125,
+   59.6141471862793
+  ],
+  "max": [
+   564.4755249023438,
+   588.0810546875,
+   74.1153335571289
+  ],
+  "mass": {
+   "solid": [
+    756,
+    555.71,
+    583.91,
+    68.49
+   ],
+   "skin": [
+    714.38,
+    555.72,
+    583.9,
+    68.27
+   ]
+  },
+  "print": {
+   "offset": 0,
+   "vbytes": 13092,
+   "ibytes": 6298,
+   "vertices": 2782,
+   "indices": 16572
+  },
+  "preview": {
+   "offset": 411011,
+   "vbytes": 2319,
+   "ibytes": 891,
+   "vertices": 411,
+   "indices": 2346
   }
  },
  "middle-toe-base": {
@@ -1096,7 +1192,7 @@
    "indices": 4206
   },
   "preview": {
-   "offset": 413446,
+   "offset": 414221,
    "vbytes": 628,
    "ibytes": 250,
    "vertices": 126,
@@ -1144,7 +1240,7 @@
    "indices": 94881
   },
   "preview": {
-   "offset": 414324,
+   "offset": 415099,
    "vbytes": 8490,
    "ibytes": 3343,
    "vertices": 1784,
@@ -1192,7 +1288,7 @@
    "indices": 10086
   },
   "preview": {
-   "offset": 426157,
+   "offset": 426932,
    "vbytes": 1421,
    "ibytes": 491,
    "vertices": 260,
@@ -1240,7 +1336,7 @@
    "indices": 9831
   },
   "preview": {
-   "offset": 428069,
+   "offset": 428844,
    "vbytes": 1096,
    "ibytes": 407,
    "vertices": 196,
@@ -1288,7 +1384,7 @@
    "indices": 87168
   },
   "preview": {
-   "offset": 429572,
+   "offset": 430347,
    "vbytes": 10205,
    "ibytes": 3996,
    "vertices": 2119,
@@ -1336,7 +1432,7 @@
    "indices": 1194675
   },
   "preview": {
-   "offset": 443773,
+   "offset": 444548,
    "vbytes": 79918,
    "ibytes": 43421,
    "vertices": 19492,
@@ -1384,7 +1480,7 @@
    "indices": 10452
   },
   "preview": {
-   "offset": 567112,
+   "offset": 567887,
    "vbytes": 2007,
    "ibytes": 899,
    "vertices": 381,
@@ -1432,7 +1528,7 @@
    "indices": 58194
   },
   "preview": {
-   "offset": 570018,
+   "offset": 570793,
    "vbytes": 6292,
    "ibytes": 2795,
    "vertices": 1306,
@@ -1480,7 +1576,7 @@
    "indices": 60582
   },
   "preview": {
-   "offset": 579105,
+   "offset": 579880,
    "vbytes": 6263,
    "ibytes": 2762,
    "vertices": 1296,
@@ -1528,7 +1624,7 @@
    "indices": 68274
   },
   "preview": {
-   "offset": 588130,
+   "offset": 588905,
    "vbytes": 6533,
    "ibytes": 2482,
    "vertices": 1335,
@@ -1576,7 +1672,7 @@
    "indices": 132
   },
   "preview": {
-   "offset": 597145,
+   "offset": 597920,
    "vbytes": 155,
    "ibytes": 62,
    "vertices": 24,
@@ -1624,7 +1720,7 @@
    "indices": 4170
   },
   "preview": {
-   "offset": 597362,
+   "offset": 598137,
    "vbytes": 630,
    "ibytes": 248,
    "vertices": 125,
@@ -1672,7 +1768,7 @@
    "indices": 93129
   },
   "preview": {
-   "offset": 598240,
+   "offset": 599015,
    "vbytes": 8569,
    "ibytes": 3342,
    "vertices": 1784,
@@ -1720,7 +1816,7 @@
    "indices": 9372
   },
   "preview": {
-   "offset": 610151,
+   "offset": 610926,
    "vbytes": 1273,
    "ibytes": 422,
    "vertices": 228,
@@ -1768,7 +1864,7 @@
    "indices": 9885
   },
   "preview": {
-   "offset": 611846,
+   "offset": 612621,
    "vbytes": 1056,
    "ibytes": 395,
    "vertices": 190,
@@ -1816,7 +1912,7 @@
    "indices": 84231
   },
   "preview": {
-   "offset": 613297,
+   "offset": 614072,
    "vbytes": 10106,
    "ibytes": 3904,
    "vertices": 2091,
@@ -1864,7 +1960,7 @@
    "indices": 120537
   },
   "preview": {
-   "offset": 627307,
+   "offset": 628082,
    "vbytes": 11295,
    "ibytes": 6231,
    "vertices": 2562,
@@ -1912,7 +2008,7 @@
    "indices": 135507
   },
   "preview": {
-   "offset": 644833,
+   "offset": 645608,
    "vbytes": 15090,
    "ibytes": 7728,
    "vertices": 3337,
@@ -1921,7 +2017,7 @@
  },
  "upper-leg-l": {
   "source": "Upper Leg L x1.stl",
-  "sourceTriangles": 156056,
+  "sourceTriangles": 144040,
   "centre": [
    691.31201171875,
    593.8042297363281,
@@ -1940,31 +2036,79 @@
   ],
   "mass": {
    "solid": [
-    38825.63,
-    690.88,
-    591.71,
-    121.76
+    38637.63,
+    690.87,
+    591.65,
+    121.81
    ],
    "skin": [
-    13932.88,
-    690.8,
-    591.51,
-    121.42
+    13779.38,
+    690.79,
+    591.36,
+    121.54
    ]
   },
   "print": {
    "offset": 0,
-   "vbytes": 117517,
-   "ibytes": 74440,
-   "vertices": 33976,
-   "indices": 201630
+   "vbytes": 106697,
+   "ibytes": 67812,
+   "vertices": 31063,
+   "indices": 184308
   },
   "preview": {
-   "offset": 667651,
-   "vbytes": 18036,
-   "ibytes": 7724,
-   "vertices": 3967,
-   "indices": 21576
+   "offset": 668426,
+   "vbytes": 16497,
+   "ibytes": 7070,
+   "vertices": 3631,
+   "indices": 19716
+  }
+ },
+ "upper-leg-l-tube": {
+  "source": "Upper Leg L x1.stl",
+  "sourceTriangles": 12016,
+  "centre": [
+   691.3558959960938,
+   603.12109375,
+   111.41603088378906
+  ],
+  "scale": 0.00022741472527917282,
+  "min": [
+   687.0584716796875,
+   598.488037109375,
+   103.9643325805664
+  ],
+  "max": [
+   695.6533203125,
+   607.754150390625,
+   118.86772918701172
+  ],
+  "mass": {
+   "solid": [
+    252.75,
+    691.37,
+    603.4,
+    112.55
+   ],
+   "skin": [
+    252.75,
+    691.37,
+    603.4,
+    112.55
+   ]
+  },
+  "print": {
+   "offset": 0,
+   "vbytes": 14670,
+   "ibytes": 6974,
+   "vertices": 3293,
+   "indices": 19602
+  },
+  "preview": {
+   "offset": 691993,
+   "vbytes": 1927,
+   "ibytes": 691,
+   "vertices": 349,
+   "indices": 1938
   }
  },
  "upper-leg-piston": {
@@ -2008,7 +2152,7 @@
    "indices": 2934
   },
   "preview": {
-   "offset": 693411,
+   "offset": 694611,
    "vbytes": 591,
    "ibytes": 254,
    "vertices": 105,
@@ -2017,7 +2161,7 @@
  },
  "upper-leg-r": {
   "source": "Upper Leg R x1.stl",
-  "sourceTriangles": 156056,
+  "sourceTriangles": 144040,
   "centre": [
    555.9212036132812,
    595.2566223144531,
@@ -2036,31 +2180,79 @@
   ],
   "mass": {
    "solid": [
-    39071.25,
+    38882.63,
     556.31,
-    593.2,
-    118.17
+    593.14,
+    118.21
    ],
    "skin": [
-    14043.88,
-    556.48,
-    593.01,
-    117.85
+    13890,
+    556.49,
+    592.87,
+    117.96
    ]
   },
   "print": {
    "offset": 0,
-   "vbytes": 118605,
-   "ibytes": 75166,
-   "vertices": 34148,
-   "indices": 202662
+   "vbytes": 107443,
+   "ibytes": 68446,
+   "vertices": 31198,
+   "indices": 185118
   },
   "preview": {
-   "offset": 694256,
-   "vbytes": 18212,
-   "ibytes": 7879,
-   "vertices": 3996,
-   "indices": 21750
+   "offset": 695456,
+   "vbytes": 16627,
+   "ibytes": 7192,
+   "vertices": 3653,
+   "indices": 19848
+  }
+ },
+ "upper-leg-r-tube": {
+  "source": "Upper Leg R x1.stl",
+  "sourceTriangles": 12016,
+  "centre": [
+   555.8773193359375,
+   604.573486328125,
+   107.74417114257812
+  ],
+  "scale": 0.00022741472527917282,
+  "min": [
+   551.5798950195312,
+   599.9404296875,
+   100.29247283935547
+  ],
+  "max": [
+   560.1747436523438,
+   609.20654296875,
+   115.19586944580078
+  ],
+  "mass": {
+   "solid": [
+    254.25,
+    555.88,
+    604.84,
+    108.89
+   ],
+   "skin": [
+    254.25,
+    555.88,
+    604.84,
+    108.89
+   ]
+  },
+  "print": {
+   "offset": 0,
+   "vbytes": 14773,
+   "ibytes": 7054,
+   "vertices": 3304,
+   "indices": 19668
+  },
+  "preview": {
+   "offset": 719275,
+   "vbytes": 1949,
+   "ibytes": 701,
+   "vertices": 350,
+   "indices": 1944
   }
  },
  "ursus-claw": {
@@ -2104,7 +2296,7 @@
    "indices": 38490
   },
   "preview": {
-   "offset": 720347,
+   "offset": 721925,
    "vbytes": 13514,
    "ibytes": 7424,
    "vertices": 3115,
@@ -2152,7 +2344,7 @@
    "indices": 15846
   },
   "preview": {
-   "offset": 741285,
+   "offset": 742863,
    "vbytes": 3999,
    "ibytes": 1667,
    "vertices": 697,
@@ -2200,7 +2392,7 @@
    "indices": 95208
   },
   "preview": {
-   "offset": 746951,
+   "offset": 748529,
    "vbytes": 24005,
    "ibytes": 14977,
    "vertices": 5745,
@@ -2248,7 +2440,7 @@
    "indices": 119610
   },
   "preview": {
-   "offset": 785933,
+   "offset": 787511,
    "vbytes": 25029,
    "ibytes": 13915,
    "vertices": 5888,

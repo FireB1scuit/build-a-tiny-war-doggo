@@ -1,15 +1,17 @@
 // Measures how far each joint can turn before parts run into each other, and writes src/limits.json.
 //   node tools/measure-limits.mjs
 // From the neutral pose each joint is swept outwards in 1° steps. A joint stops when any surface point
-// sinks more than TOL mm deeper into a neighbouring part than it sat at rest, or a piston bottoms out.
+// sinks more than TOL mm deeper into a neighbouring part than it sat at rest, or a piston bottoms out or touches
+// anything along its length: a rod that cuts through a part means the joint has gone further than it really can.
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { writeFileSync } from 'node:fs';
 import { BufferGeometry, BufferAttribute, Vector3, Matrix4, Ray, DoubleSide } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { assemble, defaultBuild, restPose, WEAPONS } from '../src/rig.js';
 import { readMesh } from './node-meshes.mjs';
+import { pistonClips } from './piston-clip.mjs';
 
-const MAX_STRETCH = 2.2;
+const MAX_STRETCH = 2.2, ROD_TOUCH = 1;
 // Parts that only graze each other may overlap a little deeper: it fuses solid and is hidden.
 const graze = (x, y) => (/^(toe|foot|heel)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot|heel)/.test(y)) ? 1.6 : /^weapon/.test(x + y) ? 1 : 0.7;
 const cache = new Map();
@@ -51,6 +53,7 @@ function sweep({ id, moving, still, build = {}, cap = 90 }) {
   const check = (v, base) => {
     const a = at(v), M = pick(a, moving), S = pick(a, still), res = new Map(); let worst = null;
     if (base) for (const p of a.parts) if (p.piston && !p.key.endsWith('R')) { if (p.piston.length < p.piston.min) return { stop: `${p.key} bottoms out` }; if (p.piston.stretch > MAX_STRETCH) return { stop: `${p.key} at full stretch` }; }
+    if (base && id.startsWith('leg')) { const c = pistonClips(a.parts, ROD_TOUCH, /L$/).find((x) => !x.part.endsWith('R')); if (c) return { stop: `${c.piston} rod into ${c.part}` }; }
     for (const m of M) for (const s of S) for (const [x, y] of [[m, s], [s, m]]) {
       const d = depths(x, y); if (!base) { res.set(x.key + '>' + y.key, d); continue; }
       if (!d) continue; const r = base.get(x.key + '>' + y.key);

@@ -28,7 +28,13 @@ const frontToe = (id, drum1, drum2) => (b) => {
   if (onPiston) return `${id}-piston`;
   return mid > drum2[1] - 1.5 || b.max[2] > drum2[1] + 4.3 ? `${id}-tip` : `${id}-mid`;
 };
+/** Piston tubes that are solids of their own, so they can swivel with the rod. lo, hi: box around them. */
+const tubeIn = (id, lo, hi) => (b) => (lo.every((v, k) => b.min[k] > v) && hi.every((v, k) => b.max[k] < v) ? `${id}-tube` : id);
 const SPLIT = {
+  'upper-leg-l': tubeIn('upper-leg-l', [686.8, 597.9, 103.5], [695.9, 607.9, 119.4]),
+  'upper-leg-r': tubeIn('upper-leg-r', [551.3, 599.4, 99.8], [560.4, 609.3, 115.7]),
+  'mid-leg-l': tubeIn('mid-leg-l', [681.6, 578.2, 62.9], [699.9, 587, 78.1]),
+  'mid-leg-r': tubeIn('mid-leg-r', [546.6, 579.7, 59.2], [564.9, 588.5, 74.4]),
   'middle-toe': frontToe('middle-toe', [525.656, 65.265], [521.603, 84.389]),
   'side-toe': frontToe('side-toe', [549.078, 70.586], [545.026, 86.768]),
   // only the bracket that holds the rear toe is used from the one-piece foot: the loose foot parts lack it

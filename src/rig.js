@@ -70,10 +70,13 @@ export function jointRange(id, build) {
 }
 export const clampJoint = (id, v, build) => { const { min, max } = jointRange(id, build); return Math.min(max, Math.max(min, v)); };
 
+/** 1 while a foot's toes are set by hand; otherwise they settle on the mat by themselves (see toes.js). */
+export const HOLD_KEYS = ['legL.toeHold', 'legR.toeHold'];
 export const BODY_KEYS = ['body.x', 'body.y', 'body.z', 'body.pitch', 'body.roll', 'body.yaw'];
 export function restPose() {
   const p = {};
   for (const j of JOINTS) p[j.id] = 0;
+  for (const k of HOLD_KEYS) p[k] = 0;
   for (const k of BODY_KEYS) p[k] = 0;
   return p;
 }
@@ -168,6 +171,8 @@ for (const t of Object.values(TOES)) {
   t.hinge = hinge(t.axle);
   if (t.tipAxle) t.tip = hinge(t.tipAxle).sub(t.hinge).applyMatrix4(turn);
 }
+/** What the toe solver needs: hinge positions in the ankle frame, heading, and the sole of each front toe tip. */
+export const TOE_RIG = Object.fromEntries(Object.entries(TOES).map(([k, t]) => [k, { hinge: t.hinge, dir: t.dir, tip: t.tip }]));
 /** Adds the toe joints to a leg's node matrices. */
 function toeNodes(c, pose, q) {
   for (const [k, t] of Object.entries(TOES)) {
@@ -207,15 +212,21 @@ const PLATE = {
 
 // Ring that joins ball peg and thigh. Turned round so its three piston balls line up with the groin's.
 // The ring turns freely on its peg: the thigh swings 12° forward, then takes the ring along for up to 20°
-// (further and the hip pistons would cross the pelvis).
-const ringTurn = (pose, s) => rot('X', Math.max(-20, Math.min(0, pose[`leg${s}.hip`] + 12)));
+// (further and the hip pistons would cross the pelvis). It gives way the same way when the leg is splayed and
+// turned at once, which would otherwise press a hip piston into the ring.
+const ramp = (v) => Math.min(1, Math.max(0, v));
+const ringTurn = (pose, s) => {
+  const splay = pose[`leg${s}.splay`], twist = pose[`leg${s}.twist`], out = Math.max(0, -splay) / 26;
+  const give = Math.max(ramp((-twist / 19 + 0.8 * out - 0.75) / 0.45), ramp((twist / 25 + 0.8 * out - 1.45) / 0.3), ramp((splay - 12) / 6));
+  return rot('X', Math.max(-20, Math.min(0, pose[`leg${s}.hip`] + 12) - 20 * give));
+};
 const RING = mul(T(17.58, 0, 0), new Matrix4().makeRotationZ(Math.PI), at(578.4, 599.898, 133.409));
 
 // ---------------------------------------------------------------- pistons
 // Two-ended pistons: a = ball on the tube end, b = ball on the rod end, each with the way its ball points.
 const BALL_PISTON = {
-  'hip-piston': { a: V(371.495, 554.933, 110.819), b: V(370.505, 513.269, 109.894), split: 537, rod0: 515.9, tip: 536, mouth: 538, floor: 549.6, neck: 540.6, axis: [367.9, 110.4] },
-  'leg-piston': { a: V(367.038, 585.122, 96.564), b: V(366.048, 536.453, 95.638), split: 562.5, rod0: 539, tip: 561.5, mouth: 563.6, floor: 579.8, neck: 566, axis: [363.2, 96.1] },
+  'hip-piston': { a: V(371.495, 554.933, 110.819), b: V(370.505, 513.269, 109.894), split: 537, rod0: 515.9, tip: 536, mouth: 538, floor: 549.6, neck: 540.6, axis: [367.83] },
+  'leg-piston': { a: V(367.038, 585.122, 96.564), b: V(366.048, 536.453, 95.638), split: 562.5, rod0: 539, tip: 561.5, mouth: 563.6, floor: 579.8, neck: 566, axis: [363.366] },
 };
 const ringBall = (y, z) => V(577.956, y, z).applyMatrix4(RING);
 const ringDir = (y, z) => V(0, -y, z);
@@ -237,67 +248,68 @@ const LEG_PISTONS = [
 ];
 
 function ballPiston(part, A, ad, B, bd) {
-  const p = BALL_PISTON[part];
-  const d = new Vector3().subVectors(A, B), dist = d.length(); d.divideScalar(dist);
-  // the caps open towards the stems, i.e. opposite to the way the balls point
-  const open = new Vector3().addVectors(ad, bd).negate(); open.addScaledVector(d, -open.dot(d)).normalize();
-  const dx = p.a.x - p.b.x, dz = p.a.z - p.b.z, L = Math.sqrt(Math.max(1, dist * dist - dx * dx - dz * dz));
-  const frameOf = (y, x) => basis(x.clone(), y.clone(), new Vector3().crossVectors(x, y));
-  // rotate local (dx, L, dz) onto d while keeping local +X on the cap opening
-  const ly = V(dx, L, dz).normalize(), lx = V(1, 0, 0); lx.addScaledVector(ly, -lx.dot(ly)).normalize();
-  const R = mul(frameOf(d, open), frameOf(ly, lx).transpose());
-  const tube = mul(T(...A), R, at(...p.a)), rod = mul(T(...B), R, at(...p.b));
+  const p = BALL_PISTON[part], flat = (v, d) => v.clone().negate().addScaledVector(d, v.dot(d)).normalize();
+  // Each cap hangs on its ball with the piston's centre line beside it, away from the ball's stem. Tube and rod can
+  // turn on that shared line, so both caps face their own ball squarely and the rod stays centred in the tube.
+  const offA = p.a.x - p.axis[0], offB = p.b.x - p.axis[0], d = new Vector3().subVectors(A, B).normalize(), EA = new Vector3(), EB = new Vector3(); let oa, ob;
+  for (let i = 0; i < 12; i++) { oa = flat(ad, d); ob = flat(bd, d); EA.copy(A).addScaledVector(oa, -offA); EB.copy(B).addScaledVector(ob, -offB); d.subVectors(EA, EB).normalize(); }
+  oa = flat(ad, d); ob = flat(bd, d);
+  const L = EA.distanceTo(EB), place = (at_, x, src) => mul(T(...at_), basis(x.clone(), d.clone(), new Vector3().crossVectors(x, d)), at(...src));
+  const tube = place(A, oa, p.a), rod = place(B, ob, p.b);
   const s0 = p.rod0 - p.b.y, body = p.floor - p.neck, slack = 1.2;
   // measured from ball b, along the axis. A closed-up piston gets a shorter barrel instead of blocking the joint.
   const short = Math.min(body * 0.6, Math.max(0, s0 + slack - (p.mouth - p.a.y + L)));
   const mouth = p.mouth - p.a.y + L + short, floor = p.floor - p.a.y + L;
   const tip = Math.min(floor - 0.6, mouth + 0.6 * (floor - mouth));
-  const k = Math.max(0.05, (tip - s0) / (p.tip - p.rod0));
+  const k = Math.max(0.05, (tip - s0) / (p.tip - p.rod0)), on = (u) => EB.clone().addScaledVector(d, u);
   return {
-    tube, rod, length: dist, minLength: p.a.y - p.mouth + s0 + 0.5 - body * 0.6, k,
+    tube, rod, length: L, minLength: p.a.y - p.mouth + s0 + 0.5 - body * 0.6, k,
+    spans: [{ a: on(s0), b: on(mouth), r: 1.7 }, { a: on(mouth), b: on(floor), r: 2.9 }],
     squash: short > 0 ? (v) => { if (v.y < p.floor) v.y = v.y < p.neck ? v.y + short : p.floor - (p.floor - v.y) * (1 - short / body); } : null,
     deform: (v) => { v.y = v.y > p.rod0 ? p.rod0 + (v.y - p.rod0) * k : v.y; },
     // hidden pins: cap-to-ball at both ends and rod-to-tube inside the bore
     pins: {
-      a: [A, A.clone().addScaledVector(ad.clone().addScaledVector(d, -ad.dot(d)).normalize(), 3.4), 1.3],
-      b: [B, B.clone().addScaledVector(bd.clone().addScaledVector(d, -bd.dot(d)).normalize(), 3.2), 1.2],
-      mid: [V(p.axis[0], p.rod0 + 1 + (p.tip - p.rod0) * k * 0.6, p.axis[1]).applyMatrix4(rod), V(p.axis[0], p.floor + 1.2, p.axis[1]).applyMatrix4(tube), 1.15],
+      a: [A, A.clone().addScaledVector(oa, -3.4), 1.3], b: [B, B.clone().addScaledVector(ob, -3.2), 1.2],
+      mid: [on(s0 + 1 + (tip - s0) * 0.6), on(floor + 1.2), 1.15],
     },
   };
 }
 
-// Single-ended pistons: a block pinned on one part, its rod sliding into a tube on the part above.
+// Single-ended pistons: a block mounted on one part, its rod sliding into a tube on the part above. The tube is a
+// solid of its own and swivels about its closed end, so rod and tube always share one line.
+// pin, rods: block centre and rods in the piston's source frame, on the rods' axis. mount: where the block sits on
+// the lower part. root, mouth: closed end and opening of the tube, in the upper part's frame. lift: how far above the
+// pin the block ends. give: how far the tube may slide back into the leg when the joint is fully bent.
 const TUBE_PISTON = {
   'upper-leg-piston': {
-    axis: 'z', pin: V(613.75, 680.6, -4.6), rod0: -0.9, tip: 16.7, rods: [[613.75, 680.3]], r: 1.5,
-    up: V(0, 0, 1), side: V(1, 0, 0),
-    from: V(691.05, 599.5, 80.6).sub(MID), to: V(691.4, 603.0, 109.5).sub(THIGH), deep: 5, end: V(691.4, 603.75, 119.2).sub(THIGH),
+    axis: 'z', pin: V(613.83, 679.7, -4.3), rod0: -0.9, tip: 16.7, rods: [[613.83, 679.7]], r: 1.5, width: 2.3, lift: 3.6, give: 3,
+    tube: 'upper-leg-l-tube', mount: V(691.12, 601.2, 87), root: V(691.37, 603.32, 118).sub(THIGH), mouth: V(691.37, 602.2, 104).sub(THIGH),
   },
   'knee-pistons': {
-    axis: 'y', pin: V(391.71, 530.4, 21.35), rod0: 534.5, tip: 547.2, rods: [[387.67, 21.4], [395.75, 21.4]], r: 1.6,
-    up: V(0, 1, 0), side: V(1, 0, 0),
-    from: V(694.45, 583.6, 47.5).sub(SHIN), to: V(690.74, 582.78, 66.5).sub(MID), deep: 4, end: V(690.74, 582.78, 75).sub(MID),
+    axis: 'y', pin: V(391.73, 531.5, 21.35), rod0: 534.5, tip: 547.2, rods: [[387.69, 21.35], [395.77, 21.35]], r: 1.6, width: 2.2, lift: 3.2, give: 3,
+    tube: 'mid-leg-l-tube', mount: V(694.01, 580.4, 46.7), root: V(690.74, 582.62, 76.5).sub(MID), mouth: V(690.74, 582.9, 63.3).sub(MID),
   },
 };
+TUBE_PISTON['upper-leg-piston'].mount.sub(MID); TUBE_PISTON['knee-pistons'].mount.sub(SHIN);
 
-function tubePiston(part, from, to, end, side) {
-  const p = TUBE_PISTON[part];
-  const d = new Vector3().subVectors(to, from), dist = d.length(); d.divideScalar(dist);
-  const x = side.clone().addScaledVector(d, -side.dot(d)).normalize(), z = new Vector3().crossVectors(x, d);
+/** lowM, upM: matrices of the part with the block and the part with the tube. */
+function tubePiston(part, lowM, upM) {
+  const p = TUBE_PISTON[part], tf = (v, m) => v.clone().applyMatrix4(m), from = tf(p.mount, lowM), root = tf(p.root, upM);
+  const d = new Vector3().subVectors(root, from), dist = d.length(); d.divideScalar(dist);
+  const rest = tf(p.mouth, upM).sub(root).negate(), barrel = rest.length(), back = Math.min(p.give, Math.max(0, barrel + p.lift - dist));
+  const aim = new Matrix4().makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(rest.divideScalar(barrel), d));
+  const x = V(1, 0, 0).transformDirection(upM), z = new Vector3().crossVectors(x.addScaledVector(d, -x.dot(d)).normalize(), d);
   const local = p.axis === 'y' ? new Matrix4() : basis(V(1, 0, 0), V(0, 0, 1), V(0, -1, 0)).transpose();
-  const M = mul(T(...from), basis(x, d, z), local, at(...p.pin));
-  const ax = p.axis, pinAt = p.pin[ax], k = Math.max(0.05, (dist + p.deep - (p.rod0 - pinAt)) / (p.tip - p.rod0));
-  const off = p.rods.map(([u, w]) => (ax === 'y' ? V(u, 0, w) : V(u, w, 0)));
-  const on = (o, s) => { const q = o.clone(); q[ax] = s; return q.applyMatrix4(M); };
+  const M = mul(T(...from), basis(x, d, z), local, at(...p.pin)), ax = p.axis, pinAt = p.pin[ax];
+  const s0 = p.rod0 - pinAt, mouth = dist + back - barrel, tip = Math.min(dist + back - 1.5, mouth + 8), k = Math.max(0.05, (tip - s0) / (p.tip - p.rod0));
+  const offs = p.rods.map(([u]) => u - p.pin.x), on = (off, u) => from.clone().addScaledVector(x, off).addScaledVector(d, u);
   return {
-    M, k, length: dist, minLength: p.rod0 - pinAt + 1,
+    M, k, length: dist, minLength: barrel + p.lift - p.give,
+    swivel: mul(T(...root.clone().addScaledVector(d, back)), aim, at(...root)),
+    spans: offs.map((o) => ({ a: on(o, p.lift), b: on(o, Math.max(p.lift, mouth)), r: p.width })),
     deform: (v) => { if (v[ax] > p.rod0) v[ax] = p.rod0 + (v[ax] - p.rod0) * k; },
-    pins: off.map((o) => {
-      const s = p.rod0 + (p.tip - p.rod0) * k * 0.7, a = on(o, s), c = on(o, p.rod0 + (p.tip - p.rod0) * k);
-      // run on to the closed end of the tube, parallel to the tube's own axis
-      const lateral = c.clone().sub(to).addScaledVector(d, -c.clone().sub(to).dot(d));
-      return [a, end.clone().add(lateral), p.r];
-    }),
+    pins: offs.map((o) => [on(o, tip - 4), on(o, dist + back - 0.3), p.r]), // rod into the closed end of its tube
+    hold: offs.map((o) => [on(o, dist + back - 1.5), on(o, dist + 5), 1.8]), // tube into the leg
   };
 }
 
@@ -460,26 +472,28 @@ export function assemble(build, pose) {
       const between = { hip: ['groin', `hipBall${s}`], knee: [`thigh${s}`, `mid${s}`], shin: [`mid${s}`, `lower${s}`], ankle: [`lower${s}`, `foot${s}`], toes: [`foot${s}`, p.toe + s] }[p.cut] ?? [`hipBall${s}`, `thigh${s}`];
       pin(between, [p.a, p.b, p.r], mul(B, c[p.node]), ...(p.cut ? [`${p.cut}${s}`] : []));
     }
+    const spans = (r) => r.spans.map((q) => ({ a: q.a.clone().applyMatrix4(B), b: q.b.clone().applyMatrix4(B), r: q.r }));
     if (build.pistons) {
       const ball = (key, part, a, ad, am, b, bd, bm, ends, cut, node) => {
         const dir = (v, m) => v.clone().transformDirection(m).normalize();
         const r = ballPiston(part, a.clone().applyMatrix4(am), dir(ad, am), b.clone().applyMatrix4(bm), dir(bd, bm));
-        const common = { mat: 'metal', piston: { length: r.length, min: r.minLength, stretch: r.k } };
+        const common = { mat: 'metal', ends, piston: { length: r.length, min: r.minLength, stretch: r.k } };
         add(`${key}t${s}`, part, `${side} ${part === 'hip-piston' ? 'hip' : 'ankle'} piston`, node, mul(B, r.tube), { ...common, split: 'tube', splitAt: BALL_PISTON[part].split, deform: r.squash ?? ((v) => v) });
-        add(`${key}r${s}`, part, `${side} ${part === 'hip-piston' ? 'hip' : 'ankle'} piston`, node, mul(B, r.rod), { ...common, split: 'rod', splitAt: BALL_PISTON[part].split, deform: r.deform });
+        add(`${key}r${s}`, part, `${side} ${part === 'hip-piston' ? 'hip' : 'ankle'} piston`, node, mul(B, r.rod), { ...common, split: 'rod', splitAt: BALL_PISTON[part].split, deform: r.deform, spans: spans(r) });
         pin([ends[0], `${key}t${s}`], r.pins.a, B, cut, 'pistons'); pin([`${key}r${s}`, ends[1]], r.pins.b, B, cut, 'pistons'); pin([`${key}t${s}`, `${key}r${s}`], r.pins.mid, B);
       };
       HIP_PISTONS.forEach((p, i) => ball(`hipPiston${i}`, 'hip-piston', p.a, p.ad, new Matrix4(), p.b, p.bd, mul(c.hip, ring), ['groin', `hipRing${s}`], `hip${s}`, `hip${s}`));
       LEG_PISTONS.forEach((p, i) => ball(`anklePiston${i}`, 'leg-piston', p.a, p.ad, c.shin, p.b, p.bd, c.ankle, [`lower${s}`, `foot${s}`], `ankle${s}`, `ankle${s}`));
-      const tube = (key, part, lowM, upM, ends, cut, node) => {
-        const p = TUBE_PISTON[part], tf = (v, m) => v.clone().applyMatrix4(m);
-        const r = tubePiston(part, tf(p.from, lowM), tf(p.to, upM), tf(p.end, upM), V(1, 0, 0).transformDirection(lowM));
-        add(key + s, part, `${side} knee piston`, node, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: { length: r.length, min: r.minLength, stretch: r.k } });
-        for (const x of r.pins) pin([key + s, ends[0]], x, B, cut, 'pistons');
-        join(key + s, ends[1], cut, 'pistons');
-      };
-      tube('thighPiston', 'upper-leg-piston', c.knee, c.thigh, [`thigh${s}`, `mid${s}`], `knee${s}`, `knee${s}`);
-      tube('kneePiston', 'knee-pistons', c.shin, c.knee, [`mid${s}`, `lower${s}`], `shin${s}`, `shin${s}`);
+    }
+    for (const [key, part, low, up, home, cut] of [['thighPiston', 'upper-leg-piston', 'mid', 'thigh', at(...THIGH), 'knee'], ['kneePiston', 'knee-pistons', 'lower', 'mid', at(...MID), 'shin']]) {
+      const upNode = up === 'mid' ? 'knee' : up, r = tubePiston(part, c[cut], c[upNode]), tube = `${up}Tube${s}`, left = TUBE_PISTON[part].tube, own = left.replace('-l-', '-r-');
+      const P = mul(c[upNode], home, s === 'R' ? R2L[own.replace('-tube', '')] : new Matrix4());
+      add(tube, s === 'R' ? own : left, `${side} ${up === 'mid' ? 'mid' : 'upper'} leg`, upNode + s, mul(B, ...(build.pistons ? [r.swivel] : []), P), { mat: up === 'mid' ? 'frame' : 'armour' });
+      for (const x of r.hold) pin([tube, up + s], x, B);
+      if (!build.pistons) continue;
+      add(key + s, part, `${side} knee piston`, cut + s, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: { length: r.length, min: r.minLength, stretch: r.k }, spans: spans(r) });
+      for (const x of r.pins) pin([key + s, tube], x, B, cut + s, 'pistons');
+      join(key + s, low + s, cut + s, 'pistons');
     }
   }
   for (const p of PINS) pin({ waist: ['groin', 'torso'], neck: ['torso', 'head'] }[p.cut], [p.a, p.b, p.r], N[p.node], p.cut);

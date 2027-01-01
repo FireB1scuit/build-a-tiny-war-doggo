@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Matrix4, Vector3, BufferGeometry, BufferAttribute, Ray, DoubleSide } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix } from '../src/rig.js';
+import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix, nodeMatrices } from '../src/rig.js';
 import { splitPieces, PRINT_PRESETS, CUTS } from '../src/pieces.js';
 import { findClashes } from '../src/clash.js';
+import { toeAngles, outlineLow, restOnMat, MAT } from '../src/toes.js';
+import { pistonClips } from '../tools/piston-clip.mjs';
 import { weigh, balance } from '../src/balance.js';
 import { pieceToStl, pinsFor } from '../src/stl.js';
 import { POSES, makePose, mirrorPose } from '../src/poses.js';
@@ -110,11 +112,17 @@ test('legs mirror each other', () => {
   assert.ok(bodyMatrix(p).equals(new Matrix4()));
 });
 
-test('ready-made poses put both soles flat where they should be, for every weapon', () => {
+test('ready-made poses put the toes flat on the mat and clear every part, for every weapon', () => {
   for (const { id } of POSES) for (const w of Object.keys(WEAPONS)) {
     const build = { ...defaultBuild(), weaponL: w, weaponR: w }, p = makePose(id, build);
     assert.ok(p.miss < 1, `${id} misses by ${p.miss.toFixed(2)} mm`);
-    for (const s of ['L', 'R']) { const up = new Vector3(0, 0, 1).transformDirection(footMatrix(p, s)), t = Math.acos(Math.min(1, up.z)) * 57.3; assert.ok(t < 1.5, `${id} ${s} sole tilts ${t.toFixed(1)} deg`); }
+    const N = nodeMatrices(p), low = Math.min(...['L', 'R'].map((s) => outlineLow(p, s, footMatrix(p, s))));
+    assert.ok(Math.abs(low - MAT) < 0.3, `${id} stands ${(low - MAT).toFixed(2)} mm off the mat`);
+    for (const s of ['L', 'R']) {
+      if (outlineLow(p, s, footMatrix(p, s)) > MAT + 0.5) continue; // raised foot
+      for (const k of ['toeIn', 'toeMid', 'toeOut']) { const t = Math.asin(new Vector3(0, -1, 0).transformDirection(N[`${k}Tip${s}`]).z) * 57.3; assert.ok(Math.abs(t) < 2, `${id} ${s} ${k} tip tilts ${t.toFixed(1)} deg`); }
+    }
+    assert.deepEqual(pistonClips(assemble(build, p).parts, 1).map((c) => `${id}: ${c.piston} into ${c.part} ${c.depth.toFixed(1)}`), []);
     for (const s of ['L', 'R']) {
       assert.ok(p[`leg${s}.knee`] > 18 && p[`leg${s}.hip`] < -5, `${id} ${s} leg is too straight: hip ${p[`leg${s}.hip`].toFixed(0)}, knee ${p[`leg${s}.knee`].toFixed(0)}`);
     }
@@ -153,4 +161,39 @@ test('balance check knows what stands and what falls', () => {
   assert.equal(balance(new Vector3(12, 0, 100), square, 0).towards, 'to its left');
   const build = defaultBuild(), { centre, volume } = weigh(assemble(build, restPose()).parts, (id) => manifest[id].mass);
   assert.ok(Math.abs(centre.x) < 10 && centre.z > 0 && volume > 1e6 && volume < 2.5e6, `${centre.toArray()} ${volume}`);
+});
+
+test('pistons never run through a part anywhere in the legs\' range', () => {
+  const build = defaultBuild(); let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), bad = new Set();
+  for (let i = 0; i < 250; i++) {
+    const p = restPose(); for (const k of ['hip', 'splay', 'twist', 'knee', 'shin', 'anklePitch', 'ankleRoll', 'ankleYaw']) for (const s of ['L', 'R']) { const r = jointRange(`leg${s}.${k}`, build); p[`leg${s}.${k}`] = r.min + rnd() * (r.max - r.min); }
+    // the other leg can be anywhere here; legs running into each other is the clash check's job
+    for (const c of pistonClips(assemble(build, p).parts, 1.2)) if (!/[LR]$/.test(c.part) || c.part.at(-1) === c.piston.at(-1)) bad.add(`${c.piston} into ${c.part} ${c.depth.toFixed(1)}`);
+  }
+  assert.deepEqual([...bad], []);
+});
+
+test('piston rods stay centred in their tubes', () => {
+  const at = (m, v) => new Vector3(...v).applyMatrix4(m), off = (p, a, d) => p.clone().sub(a).cross(d).length();
+  const tubes = { thigh: [[691.37, 603.32, 118], [691.37, 602.2, 104]], mid: [[690.74, 582.62, 76.5], [690.74, 582.9, 63.3]] };
+  for (const pose of [restPose(), { ...restPose(), 'legL.knee': 60, 'legL.shin': -35, 'legL.splay': -15, 'legL.twist': 10, 'legL.anklePitch': -15, 'legL.ankleRoll': 8 }]) {
+    const by = new Map(assemble(defaultBuild(), pose).parts.map((p) => [p.key, p]));
+    for (const [rod, tube, rods] of [['thighPistonL', 'thigh', [[613.83, 679.7, 0], [613.83, 679.7, 16]]], ['kneePistonL', 'mid', [[391.73, 531.5, 21.35], [391.73, 547, 21.35]]]]) {
+      const M = by.get(`${tube}TubeL`).matrix, a = at(M, tubes[tube][0]), d = at(M, tubes[tube][1]).sub(a).normalize();
+      for (const r of rods) assert.ok(off(at(by.get(rod).matrix, r), a, d) < 0.15, `${rod} is off centre by ${off(at(by.get(rod).matrix, r), a, d).toFixed(2)} mm`);
+    }
+    for (const [name, n, tubeAxis, rodAxis] of [['hipPiston', 3, [367.83, 110.81], [367.822, 109.894]], ['anklePiston', 5, [363.366, 96.564], [363.366, 95.638]]]) for (let i = 0; i < n; i++) {
+      const T = by.get(`${name}${i}tL`).matrix, R = by.get(`${name}${i}rL`).matrix, a = at(T, [tubeAxis[0], 560, tubeAxis[1]]), d = at(T, [tubeAxis[0], 540, tubeAxis[1]]).sub(a).normalize();
+      for (const y of [520, 535]) { const o = off(at(R, [rodAxis[0], y, rodAxis[1]]), a, d); assert.ok(o < 0.15, `${name}${i} is off centre by ${o.toFixed(2)} mm`); }
+    }
+  }
+});
+
+test('toes settle on the mat, follow a tilted foot and curl when lifted', () => {
+  const build = defaultBuild(), flat = footMatrix(restPose(), 'L'), low = (foot) => outlineLow({ ...restPose(), ...toeAngles(foot, 'L', build) }, 'L', foot) - MAT;
+  assert.ok(Math.abs(low(flat)) < 0.05);
+  for (const deg of [-8, 6, 15, 25]) { const foot = restOnMat(flat.clone().multiply(new Matrix4().makeRotationX(deg / 57.3)), 'L', restPose(), build, (q, f) => outlineLow(q, 'L', f)); assert.ok(Math.abs(low(foot)) < 0.05, `${deg}: ${low(foot)}`); }
+  let last = toeAngles(flat, 'L', build);
+  for (let z = 0.5; z < 60; z += 0.5) { const now = toeAngles(new Matrix4().makeTranslation(0, 0, z).multiply(flat), 'L', build); for (const k in now) assert.ok(Math.abs(now[k] - last[k]) < 6, `${k} jumps at ${z} mm`); last = now; }
+  assert.ok(last['legL.toeMidTip'] > 10 && last['legL.toeMid'] > 5);
 });

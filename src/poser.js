@@ -3,6 +3,7 @@ import { Matrix4, Vector3, Quaternion, Euler, MathUtils, Object3D } from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { JOINTS, JOINT, jointRange, clampJoint, solveLeg, footMatrix, bodyMatrix, nodeMatrices, readJoint, restPose, crouchShape, quatOf, BODY_KEYS } from './rig.js';
 import { makePose } from './poses.js';
+import { settleToes, restOnMat, MAT } from './toes.js';
 
 const deg = MathUtils.radToDeg, rad = MathUtils.degToRad;
 export const REACH = 1;                    // mm a planted foot may miss by before the body stops
@@ -41,7 +42,7 @@ export function targetFor(key, mode) {
   if (/^(torso|carapace|reactor|void|exhaust|arm)/.test(key)) return mode === 'limb' ? 'body' : 'torso';
   if (key === 'groin') return 'body';
   if (mode === 'limb') return `foot${m}`;
-  if (/^(hip|thigh[LR])/.test(key)) return `hip${m}`;
+  if (/^(hip|thigh[LR]|thighTube)/.test(key)) return `hip${m}`;
   if (/^(mid|thighPiston)/.test(key)) return `knee${m}`;
   if (/^(lower|plate|kneePiston)/.test(key)) return `shin${m}`;
   const toe = /^(toe(?:In|Mid|Out|Rear)(?:Tip)?)(?:Struts|Piston)?[LR]$/.exec(key);
@@ -132,18 +133,30 @@ export class Poser {
   shape(travel) { return crouchShape(this.start.pose, Math.min(1, travel / 10)); }
 
   /** Foot goal → pose. The goal is lifted if the sole would go through the mat. */
-  footTo(s, goal, pose, prefer) {
+  footTo(s, goal, pose, prefer) { return this.footSolve(s, goal, pose, prefer).pose; }
+
+  /** One foot value changed by slider or number: the others hold still, and the foot stops where the leg runs out of travel. */
+  footAlong(s, goalAt, from, to, pose) {
+    const full = this.footSolve(s, goalAt(to), pose);
+    if (full.miss <= REACH) return full.pose;
+    let lo = 0, hi = 1, best = null;
+    for (let i = 0; i < 6; i++) { const t = (lo + hi) / 2, r = this.footSolve(s, goalAt(MathUtils.lerp(from, to, t)), pose); if (r.miss <= REACH) { lo = t; best = r.pose; } else hi = t; }
+    return best ?? pose;
+  }
+
+  footSolve(s, goal, pose, prefer) {
     if (!prefer) { const a = this.start.feet[s], p = new Vector3().setFromMatrixPosition(a), q = new Vector3().setFromMatrixPosition(goal); prefer = this.shape(p.distanceTo(q) + deg(quatOf(a).angleTo(quatOf(goal)))); }
-    const dip = this.sole.ground - this.sole.lowest(pose, s, goal);
-    if (this.stand && dip > 0) goal = new Matrix4().makeTranslation(0, 0, dip).multiply(goal);
-    return solveLeg(pose, s, goal, { build: this.get().build, prefer }).pose;
+    const { build } = this.get();
+    if (this.stand) goal = restOnMat(goal, s, pose, build, (q, foot) => this.sole.lowest(q, s, foot), this.sole.ground);
+    const r = solveLeg(pose, s, goal, { build, prefer }), tilt = deg(quatOf(footMatrix(r.pose, s)).angleTo(quatOf(goal))) / 2;
+    return { pose: settleToes(r.pose, build), miss: Math.max(r.error, tilt) };
   }
 
   /** Body goal → pose. With planted feet the body stops where a leg runs out of travel. */
   bodyTo(goal, prefer) {
     const { build } = this.get(), want = {};
     for (const k of BODY_KEYS) want[k] = MathUtils.clamp(goal[k], ...BODY_RANGE[k]);
-    if (!this.plant) return { ...this.good, ...want };
+    if (!this.plant) return settleToes({ ...this.good, ...want }, build);
     const attempt = (b) => {
       let p = { ...this.good, ...b }, miss = 0;
       const shape = prefer ?? this.shape(Math.hypot(...BODY_KEYS.map((k) => b[k] - this.start.pose[k])));
@@ -151,11 +164,11 @@ export class Poser {
       return { p, miss };
     };
     const full = attempt(want);
-    if (full.miss <= REACH) return (this.good = full.p);
+    if (full.miss <= REACH) return (this.good = settleToes(full.p, build));
     const from = Object.fromEntries(BODY_KEYS.map((k) => [k, this.good[k]]));
     let lo = 0, hi = 1, best = this.good;
     for (let i = 0; i < 6; i++) { const t = (lo + hi) / 2, r = attempt(Object.fromEntries(BODY_KEYS.map((k) => [k, MathUtils.lerp(from[k], want[k], t)]))); if (r.miss <= REACH) { lo = t; best = r.p; } else hi = t; }
-    return (this.good = best);
+    return (this.good = settleToes(best, build));
   }
 
   /** How far a planted foot has tipped away from where it stood, scaled so 2° counts as the full allowance. */
@@ -163,9 +176,15 @@ export class Poser {
 
   /** After bending a leg joint by hand, moves the robot up or down so it still stands on the mat. */
   grounded(pose, id) {
-    if (!this.stand || !(/^(hip|knee|shin|ankle|toe)/.test(id))) return pose;
-    const low = Math.min(this.sole.lowest(pose, 'L'), this.sole.lowest(pose, 'R'));
-    return { ...pose, 'body.z': pose['body.z'] + this.sole.ground - low };
+    const { build } = this.get();
+    if (!(/^(hip|knee|shin|ankle|toe)/.test(id))) return pose;
+    if (/^toe/.test(id)) pose = { ...pose, [`leg${id.at(-1)}.toeHold`]: 1 };
+    if (!this.stand) return settleToes(pose, build);
+    // stand on the straight toes first, then let them settle and follow whatever they gave
+    const height = (p) => ({ ...p, 'body.z': p['body.z'] + this.sole.ground - Math.min(this.sole.lowest(p, 'L'), this.sole.lowest(p, 'R')) });
+    const flat = { ...pose }; for (const k of Object.keys(flat)) if (/\.toe/.test(k) && !pose[`${k.slice(0, 4)}.toeHold`]) flat[k] = 0;
+    let p = height(flat); for (let i = 0; i < 4; i++) p = height(settleToes(p, build));
+    return p;
   }
 
   // ---- number fields and sliders
@@ -197,9 +216,11 @@ export class Poser {
     const t = TARGETS[id], { pose, build } = this.get();
     if (!this.start) this.begin();
     if (t.foot) {
-      const v = Object.fromEntries(this.read(id).map((f) => [f.id, f.value])); v[field] = value;
-      const s = t.foot, o = s === 'L' ? 1 : -1, p = new Vector3().setFromMatrixPosition(footMatrix(restPose(), s)).add(new Vector3(v.out * o, -v.fwd, v.up));
-      this.set(this.footTo(s, new Matrix4().makeRotationFromEuler(new Euler(rad(v.rx), rad(v.ry * o), rad(v.rz * o), 'ZYX')).setPosition(p), pose));
+      // measured from where the drag began, so the other values cannot creep along with it
+      const v = (this.start.values ??= Object.fromEntries(this.read(id).map((f) => [f.id, f.value]))), now = this.read(id).find((f) => f.id === field).value;
+      const s = t.foot, o = s === 'L' ? 1 : -1, home = new Vector3().setFromMatrixPosition(footMatrix(restPose(), s));
+      const goalAt = (x) => { const w = { ...v, [field]: x }; return new Matrix4().makeRotationFromEuler(new Euler(rad(w.rx), rad(w.ry * o), rad(w.rz * o), 'ZYX')).setPosition(home.clone().add(new Vector3(w.out * o, -w.fwd, w.up))); };
+      this.set(this.footAlong(s, goalAt, now, value, pose));
     } else if (t.body) {
       const sign = field === 'body.y' ? -1 : 1; this.set(this.bodyTo({ ...pose, [field]: value * sign + (BODY_HOME[field] ?? 0) }));
     } else this.set(this.grounded({ ...pose, [field]: clampJoint(field, value, build) }, id));
@@ -207,9 +228,13 @@ export class Poser {
   }
   endField() { this.start = null; this.commit(); }
 
+  /** Hands a foot's toes back to the automatic settling. */
+  freeToes(s) { this.set(settleToes({ ...this.get().pose, [`leg${s}.toeHold`]: 0 }, this.get().build)); this.place(); this.commit(); }
+
   reset(id) {
     const t = TARGETS[id], { pose } = this.get(), home = this.home(), next = { ...pose };
     if (t.foot) { this.set(this.footTo(t.foot, footMatrix(home, t.foot), pose, home)); } else if (t.body) { this.begin(); this.set(this.bodyTo(home, home)); } else { for (const j of t.joints) next[j] = home[j]; this.set(this.grounded(next, id)); }
+    if (t.list) this.freeToes(id.at(-1));
     this.start = null; this.place(); this.commit();
   }
 }
@@ -241,5 +266,5 @@ export function makeSole(geometries, assembleRest) {
     const all = groups(pose, s, footMatrix(pose, s)).flatMap(([M, pts]) => pts.map((q) => v.copy(q).applyMatrix4(M).toArray()));
     return [s, { low: Math.min(...all.map((p) => p[2])), points: all }];
   }));
-  return { lowest, feet, ground: Math.min(lowest(rest, 'L'), lowest(rest, 'R')) };
+  return { lowest, feet, ground: MAT };
 }
