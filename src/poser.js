@@ -1,11 +1,13 @@
 // Pose editing: what a click selects, how gizmos and sliders change the pose, and keeping feet on the mat.
 import { Matrix4, Vector3, Quaternion, Euler, MathUtils, Object3D } from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { JOINTS, JOINT, jointRange, clampJoint, solveLeg, footMatrix, bodyMatrix, nodeMatrices, readJoint, restPose, quatOf, BODY_KEYS } from './rig.js';
+import { JOINTS, JOINT, jointRange, clampJoint, solveLeg, footMatrix, bodyMatrix, nodeMatrices, readJoint, restPose, crouchShape, quatOf, BODY_KEYS } from './rig.js';
+import { makePose } from './poses.js';
 
 const deg = MathUtils.radToDeg, rad = MathUtils.degToRad;
 export const REACH = 1;                    // mm a planted foot may miss by before the body stops
-const BODY_RANGE = { 'body.x': [-70, 70], 'body.y': [-80, 80], 'body.z': [-90, 60], 'body.pitch': [-25, 25], 'body.roll': [-20, 20], 'body.yaw': [-30, 30] };
+const BODY_HOME = { 'body.y': 5, 'body.z': -16 }; // shown as 0: the body position in the natural stance
+const BODY_RANGE = { 'body.x': [-70, 70], 'body.y': [-75, 85], 'body.z': [-76, 44], 'body.pitch': [-25, 25], 'body.roll': [-20, 20], 'body.yaw': [-30, 30] };
 const side = (k) => (k.endsWith('L') ? 'Left' : 'Right');
 
 /** Everything that can be selected. `node` is a rig node; hips gather the thigh swing too. */
@@ -104,7 +106,7 @@ export class Poser {
     if (!this.start) return;
     const t = TARGETS[this.selected], { pose, build } = this.get();
     let next;
-    if (t.foot) next = this.footTo(t.foot, new Matrix4().compose(this.proxy.position, this.proxy.quaternion, new Vector3(1, 1, 1)), pose, this.start.pose);
+    if (t.foot) next = this.footTo(t.foot, new Matrix4().compose(this.proxy.position, this.proxy.quaternion, new Vector3(1, 1, 1)), pose);
     else if (t.body) {
       const e = new Euler().setFromQuaternion(this.proxy.quaternion, 'ZYX'), p = this.proxy.position;
       next = this.bodyTo({ 'body.x': p.x, 'body.y': p.y, 'body.z': p.z, 'body.pitch': deg(e.x), 'body.roll': deg(e.y), 'body.yaw': deg(e.z) });
@@ -123,21 +125,26 @@ export class Poser {
     return out;
   }
 
+  /** Leg shape to aim for. It starts as the current one, so nothing jumps, and eases into the natural crouch within 10 mm (or degrees) of travel. */
+  shape(travel) { return crouchShape(this.start.pose, Math.min(1, travel / 10)); }
+
   /** Foot goal → pose. The goal is lifted if the sole would go through the mat. */
   footTo(s, goal, pose, prefer) {
+    if (!prefer) { const a = this.start.feet[s], p = new Vector3().setFromMatrixPosition(a), q = new Vector3().setFromMatrixPosition(goal); prefer = this.shape(p.distanceTo(q) + deg(quatOf(a).angleTo(quatOf(goal)))); }
     const dip = this.sole.ground - this.sole.lowest(pose, s, goal);
     if (this.stand && dip > 0) goal = new Matrix4().makeTranslation(0, 0, dip).multiply(goal);
     return solveLeg(pose, s, goal, { build: this.get().build, prefer }).pose;
   }
 
   /** Body goal → pose. With planted feet the body stops where a leg runs out of travel. */
-  bodyTo(goal) {
+  bodyTo(goal, prefer) {
     const { build } = this.get(), want = {};
     for (const k of BODY_KEYS) want[k] = MathUtils.clamp(goal[k], ...BODY_RANGE[k]);
     if (!this.plant) return { ...this.good, ...want };
     const attempt = (b) => {
       let p = { ...this.good, ...b }, miss = 0;
-      for (const s of ['L', 'R']) { const r = solveLeg(p, s, this.start.feet[s], { build, prefer: this.start.pose }); p = r.pose; miss = Math.max(miss, r.error, this.footTwist(p, s)); }
+      const shape = prefer ?? this.shape(Math.hypot(...BODY_KEYS.map((k) => b[k] - this.start.pose[k])));
+      for (const s of ['L', 'R']) { const r = solveLeg(p, s, this.start.feet[s], { build, prefer: shape }); p = r.pose; miss = Math.max(miss, r.error, this.footTwist(p, s)); }
       return { p, miss };
     };
     const full = attempt(want);
@@ -159,8 +166,17 @@ export class Poser {
   }
 
   // ---- number fields and sliders
+  /** The natural stance: what every reset goes back to. */
+  home() { return makePose('stand', this.get().build); }
+
+  /** Each field carries `home`, its value in the natural stance. */
   fields(id) {
-    const t = TARGETS[id], { pose, build } = this.get();
+    const home = new Map(this.read(id, this.home()).map((f) => [f.id, f.value]));
+    return this.read(id).map((f) => ({ ...f, home: home.get(f.id) }));
+  }
+
+  read(id, pose = this.get().pose) {
+    const t = TARGETS[id], { build } = this.get();
     if (t.foot) {
       const s = t.foot, m = footMatrix(pose, s), r = footMatrix(restPose(), s), p = new Vector3().setFromMatrixPosition(m).sub(new Vector3().setFromMatrixPosition(r)), e = new Euler().setFromRotationMatrix(m, 'ZYX'), o = s === 'L' ? 1 : -1;
       return [
@@ -170,7 +186,7 @@ export class Poser {
       ];
     }
     if (t.body) return [['body.z', 'Height', 'mm'], ['body.y', 'Lean back / forwards', 'mm', -1], ['body.x', 'Side to side', 'mm'], ['body.pitch', 'Nose down', '°'], ['body.roll', 'Roll', '°'], ['body.yaw', 'Turn', '°']]
-      .map(([k, label, unit, sign = 1]) => { const [a, b] = BODY_RANGE[k]; return { id: k, label, unit, value: pose[k] * sign, min: sign > 0 ? a : -b, max: sign > 0 ? b : -a, sign }; });
+      .map(([k, label, unit, sign = 1]) => { const [a, b] = BODY_RANGE[k]; const o = BODY_HOME[k] ?? 0; return { id: k, label, unit, value: (pose[k] - o) * sign, min: sign > 0 ? a - o : o - b, max: sign > 0 ? b - o : o - a }; });
     return t.joints.map((j) => ({ id: j, label: JOINT[j].label, value: pose[j], unit: '°', ...jointRange(j, build) }));
   }
 
@@ -178,19 +194,19 @@ export class Poser {
     const t = TARGETS[id], { pose, build } = this.get();
     if (!this.start) this.begin();
     if (t.foot) {
-      const v = Object.fromEntries(this.fields(id).map((f) => [f.id, f.value])); v[field] = value;
+      const v = Object.fromEntries(this.read(id).map((f) => [f.id, f.value])); v[field] = value;
       const s = t.foot, o = s === 'L' ? 1 : -1, p = new Vector3().setFromMatrixPosition(footMatrix(restPose(), s)).add(new Vector3(v.out * o, -v.fwd, v.up));
-      this.set(this.footTo(s, new Matrix4().makeRotationFromEuler(new Euler(rad(v.rx), rad(v.ry * o), rad(v.rz * o), 'ZYX')).setPosition(p), pose, this.start.pose));
+      this.set(this.footTo(s, new Matrix4().makeRotationFromEuler(new Euler(rad(v.rx), rad(v.ry * o), rad(v.rz * o), 'ZYX')).setPosition(p), pose));
     } else if (t.body) {
-      const sign = field === 'body.y' ? -1 : 1; this.set(this.bodyTo({ ...pose, [field]: value * sign }));
+      const sign = field === 'body.y' ? -1 : 1; this.set(this.bodyTo({ ...pose, [field]: value * sign + (BODY_HOME[field] ?? 0) }));
     } else this.set(this.grounded({ ...pose, [field]: clampJoint(field, value, build) }, id));
     this.place();
   }
   endField() { this.start = null; this.commit(); }
 
   reset(id) {
-    const t = TARGETS[id], { pose } = this.get(), rest = restPose(), next = { ...pose };
-    if (t.foot) { this.set(this.footTo(t.foot, footMatrix(rest, t.foot), pose, rest)); } else if (t.body) { this.begin(); this.set(this.bodyTo(rest)); } else { for (const j of t.joints) next[j] = 0; this.set(this.grounded(next, id)); }
+    const t = TARGETS[id], { pose } = this.get(), home = this.home(), next = { ...pose };
+    if (t.foot) { this.set(this.footTo(t.foot, footMatrix(home, t.foot), pose, home)); } else if (t.body) { this.begin(); this.set(this.bodyTo(home, home)); } else { for (const j of t.joints) next[j] = home[j]; this.set(this.grounded(next, id)); }
     this.start = null; this.place(); this.commit();
   }
 }

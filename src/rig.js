@@ -77,6 +77,14 @@ export function restPose() {
   return p;
 }
 
+/** Leg shape a standing Warhound settles into: thigh forward, knee bent back. IK leans towards it. */
+const CROUCH = { hip: -30, knee: 48, shin: -25 };
+export function crouchShape(from = restPose(), amount = 1) {
+  const p = { ...from };
+  for (const s of SIDES) for (const k of ['hip', 'splay', 'twist', 'knee', 'shin']) { const id = `leg${s}.${k}`; p[id] += ((CROUCH[k] ?? 0) - p[id]) * amount; }
+  return p;
+}
+
 // ---------------------------------------------------------------- weapons
 // socket: centre of the ball socket, fwd: barrel direction, up: direction the socket faces.
 // drop: how far the gun hangs below the ball so a wide socket rim clears the arm collar.
@@ -447,7 +455,7 @@ function ankleAngles(base, goal) {
  * Levenberg-Marquardt over the five hip/knee joints; the ankle takes up whatever rotation is left.
  * Returns { pose, error } where error is the remaining foot distance in mm.
  */
-export function solveLeg(pose, s, target, { build = defaultBuild(), prefer = restPose(), iterations = 24 } = {}) {
+export function solveLeg(pose, s, target, { build = defaultBuild(), prefer = crouchShape(), iterations = 24 } = {}) {
   const lim = {}; for (const j of JOINTS) lim[j.id] = jointRange(j.id, build);
   const clampTo = (id, v) => Math.min(lim[id].max, Math.max(lim[id].min, v));
   const ids = IK.map((k) => `leg${s}.${k}`), p = { ...pose };

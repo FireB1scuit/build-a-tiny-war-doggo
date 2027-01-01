@@ -4,6 +4,7 @@ import { Matrix4, Vector3, BufferGeometry, BufferAttribute, Ray, DoubleSide } fr
 import { MeshBVH } from 'three-mesh-bvh';
 import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix } from '../src/rig.js';
 import { splitPieces, PRINT_PRESETS, CUTS } from '../src/pieces.js';
+import { findClashes } from '../src/clash.js';
 import { pieceToStl, pinsFor } from '../src/stl.js';
 import { POSES, makePose, mirrorPose } from '../src/poses.js';
 import { readMesh, manifest } from '../tools/node-meshes.mjs';
@@ -113,6 +114,11 @@ test('ready-made poses put both soles flat where they should be, for every weapo
     const build = { ...defaultBuild(), weaponL: w, weaponR: w }, p = makePose(id, build);
     assert.ok(p.miss < 1, `${id} misses by ${p.miss.toFixed(2)} mm`);
     for (const s of ['L', 'R']) { const up = new Vector3(0, 0, 1).transformDirection(footMatrix(p, s)), t = Math.acos(Math.min(1, up.z)) * 57.3; assert.ok(t < 1.5, `${id} ${s} sole tilts ${t.toFixed(1)} deg`); }
+    for (const s of ['L', 'R']) {
+      assert.ok(p[`leg${s}.knee`] > 18 && p[`leg${s}.hip`] < -5, `${id} ${s} leg is too straight: hip ${p[`leg${s}.hip`].toFixed(0)}, knee ${p[`leg${s}.knee`].toFixed(0)}`);
+    }
+    const hit = findClashes(assemble(build, p).parts, (q) => mesh(q.part).geo);
+    assert.deepEqual(hit.map(([a, b]) => `${id} with ${w}: ${a.key} hits ${b.key}`), []);
     for (const [k, v] of Object.entries(mirrorPose(mirrorPose(p, build), build))) assert.ok(Math.abs(v - p[k]) < 40, k);
   }
 });

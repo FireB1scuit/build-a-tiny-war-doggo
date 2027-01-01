@@ -184,14 +184,14 @@ let fieldInputs = [];
 function slider(f, oninput, onend) {
   const id = `f-${f.id.replace('.', '-')}`, show_ = (v) => (Math.abs(v) < 0.05 ? 0 : Math.round(v * 10) / 10);
   const range = el('input', { type: 'range', class: 'range', id, min: String(f.min), max: String(f.max), step: '0.5' }), num = el('input', { type: 'number', min: String(f.min), max: String(f.max), step: '1', 'aria-label': `${f.label}, ${{ mm: 'millimetres', '°': 'degrees', '%': 'percent' }[f.unit]}` });
-  range.style.setProperty('--zero', `${((0 - f.min) / (f.max - f.min)) * 100}%`);
+  range.style.setProperty('--zero', `${(((f.home ?? f.reset ?? 0) - f.min) / (f.max - f.min)) * 100}%`);
   const sync = (v) => { range.value = v; if (document.activeElement !== num) num.value = show_(v); }; sync(f.value);
   range.addEventListener('input', () => { num.value = show_(+range.value); oninput(+range.value); }); range.addEventListener('change', onend);
-  range.addEventListener('dblclick', () => { const v = f.reset ?? 0; sync(v); oninput(v); onend(); });
+  range.addEventListener('dblclick', () => { const v = f.home ?? f.reset ?? 0; sync(v); oninput(v); onend(); });
   num.addEventListener('change', () => { if (num.value !== '' && Number.isFinite(+num.value)) { const v = Math.max(f.min, Math.min(f.max, +num.value)); range.value = v; num.value = show_(v); oninput(v); onend(); } num.blur(); });
   return { node: el('div', { class: 'slider' }, el('label', { for: id }, f.label), range, el('div', { class: 'num' }, num, el('span', {}, f.unit))), sync, id: f.id };
 }
-function syncFields() { if (!poser?.selected || tab !== 'pose') return; const v = new Map(poser.fields(poser.selected).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); }
+function syncFields() { if (!poser?.selected || tab !== 'pose') return; const v = new Map(poser.read(poser.selected).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); }
 
 function drawPose() {
   const id = poser.selected, t = TARGETS[id], limb = poser.mode === 'limb';
@@ -209,7 +209,7 @@ function drawPose() {
         t.foot && el('button', { class: 'btn', onclick: () => edit(levelFoot(state.pose, t.foot, state.build)) }, 'Flatten sole')))
       : block('Nothing selected', el('p', { class: 'hint' }, 'Click the robot or one of the round handles.')),
     block('Ready-made poses', el('div', { class: 'chips' }, POSES.map((p) => el('button', { onclick: () => edit(makePose(p.id, state.build)) }, p.label))),
-      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => edit(mirrorPose(state.pose, state.build)) }, 'Swap left and right'), el('button', { class: 'btn', onclick: () => edit(restPose()) }, 'Reset everything'))),
+      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => edit(mirrorPose(state.pose, state.build)) }, 'Swap left and right'), el('button', { class: 'btn', onclick: () => edit(makePose('stand', state.build)) }, 'Reset everything'))),
     block('While posing', toggle('plant', 'Feet stay put when the body moves'), toggle('stand', 'Keep the robot standing on the mat')),
   ]);
 }
