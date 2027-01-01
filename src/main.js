@@ -29,7 +29,7 @@ const changed = (o, base) => Object.fromEntries(Object.entries(o).filter(([k, v]
 /** brief: for links, which leave out what can be made again. */
 function pack(brief) {
   const p = {}; for (const [k, v] of Object.entries(state.pose)) if (Math.abs(v) > 0.05) p[k] = Math.round(v * 10) / 10;
-  return { v: 3, b: changed(state.build, defaultBuild()), p, c: state.cuts, s: state.scale, k: changed(state.colours, PALETTE), a: designs.pack(state.armour, brief) };
+  return { v: 4, b: changed(state.build, defaultBuild()), p, c: state.cuts, s: state.scale, k: changed(state.colours, PALETTE), a: designs.pack(state.armour, brief) };
 }
 /** linked: from a copied link, so it should look just as it did when it was copied. */
 function unpack(d, linked) {
@@ -38,7 +38,7 @@ function unpack(d, linked) {
   for (const s of ['L', 'R']) if (!WEAPONS[b[`weapon${s}`]]) b[`weapon${s}`] = base[`weapon${s}`];
   for (const k of Object.keys(SPOTS)) if (!spotOk(b[k])) b[k] = 'none'; if (old) Object.assign(b, kitSpots());
   const shin = (s, or) => ((d.b?.[`shin${s}`] ?? or) === 'eagle' ? 'shinEagle' : 'shin');
-  state.armour = old ? designs.kitAll({ shinL: shin('L', 'plain'), shinR: shin('R', 'eagle') }) : designs.unpack(d.a, !(d.v >= 3));
+  state.armour = old ? designs.kitAll({ shinL: shin('L', 'plain'), shinR: shin('R', 'eagle') }) : designs.unpack(d.a, d.v >= 2 ? d.v : 2);
   state.build = b; state.pose = restPose();
   for (const j of JOINTS) if (Number.isFinite(d.p?.[j.id])) state.pose[j.id] = clampJoint(j.id, d.p[j.id], b);
   state.pose = fitAnkles(state.pose, b);

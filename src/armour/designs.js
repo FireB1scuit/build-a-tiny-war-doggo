@@ -35,12 +35,13 @@ export class Designs {
     }
     return out;
   }
-  /** Reads what pack wrote. Anything damaged or unknown is left out. early: saved before sizes and damage were the same on every panel. */
-  unpack(data, early = false) {
+  /** Reads what pack wrote. Anything damaged or unknown is left out. v: version it was saved by. Settings left at their start are not saved,
+   * so older versions fill in what things started at then: 2 had sizes by panel and damage by number, 3 other heights. */
+  unpack(data, v = 4) {
     const out = {}; if (!data || typeof data !== 'object') return out;
     for (const slot of SLOT_IDS) { let p = data[slot]; if (typeof p === 'string') p = data[p]; if (!p || typeof p !== 'object') continue; const { panel } = SLOTS[slot], base = this.plain[panel]; out[slot] = {
-      surface: fill(base.surface, early ? this.#today(panel, p.surface) : p.surface),
-      symbols: (Array.isArray(p.symbols) ? p.symbols : []).filter((s) => this.#known(s?.art)).slice(0, 80).map((s) => ({ ...fill(BLANK, s), id: typeof s.id === 'string' ? s.id : newId() })),
+      surface: fill(base.surface, v < 3 ? this.#today(panel, p.surface) : v < 4 && (p.surface?.pattern ?? 'smooth') !== 'smooth' ? { height: 1.5, ...p.surface } : p.surface),
+      symbols: (Array.isArray(p.symbols) ? p.symbols : []).filter((s) => this.#known(s?.art)).slice(0, 80).map((s) => ({ ...fill(BLANK, v < 4 ? { height: 0.6, ...s } : s), id: typeof s.id === 'string' ? s.id : newId() })),
     }; }
     return out;
   }

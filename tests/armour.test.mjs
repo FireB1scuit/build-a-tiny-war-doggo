@@ -62,15 +62,16 @@ test('designs survive saving and links, and a whole kit original still fits in a
 });
 
 test('every panel starts from the same pattern size, and damage goes by area', async () => {
-  for (const slot of SLOT_IDS) assert.deepEqual([plain(slot).surface.size, plain(slot).surface.height, plain(slot).surface.margin], [5, 1.5, 0]); assert.equal(countOn(0, 9000), 0); assert.equal(countOn(0.1, 200), 1); assert.equal(countOn(0.5, 9000), 45);
+  for (const slot of SLOT_IDS) assert.deepEqual([plain(slot).surface.size, plain(slot).surface.height, plain(slot).surface.margin], [5, 1, 0]); assert.equal(newSymbol(null).height, 1); assert.equal(countOn(0, 9000), 0); assert.equal(countOn(0.1, 200), 1); assert.equal(countOn(0.5, 9000), 45);
   const share = async (slot, p) => { const { panel } = await store.load(SLOTS[slot].panel), g = panel.grid(0.3), { h } = computeHeights({ ...plain(slot), surface: { ...SURFACE, ...p } }, panel, g, () => null); let hit = 0, all = 0; for (let i = 0; i < h.length; i++) if (g.d[i] > 1) { const q = g.mu[i] * g.mv[i]; all += q; if (h[i] < -0.02) hit += q; } return { share: hit / all, panel }; };
   const big = await share('carapace', { dents: 1 }), toe = await share('toeMidL', { dents: 1 }), wide = await share('carapace', { dents: 1, dentSize: 8 });
   assert.ok(big.panel.extent.area > 12 * toe.panel.extent.area); assert.ok(toe.share > big.share / 3 && toe.share < big.share * 3, `${toe.share} of a toe and ${big.share} of the carapace`); assert.ok(wide.share > 2 * big.share, 'size makes no difference');
 });
 
 test('robots saved before damage went by area still look much the same', () => {
-  const k = designs.scale('carapace'), d = designs.unpack({ carapace: { surface: { pattern: 'hex', scratches: 53, rotation: 15 } }, shinL: { surface: { dents: 5 } } }, true), c = d.carapace.surface;
+  const k = designs.scale('carapace'), d = designs.unpack({ carapace: { surface: { pattern: 'hex', scratches: 53, rotation: 15 } }, shinL: { surface: { dents: 5 } } }, 2), c = d.carapace.surface;
   assert.ok(Math.abs(c.size - 1.4 * k) < 0.03 && c.height === 0.3 && c.margin > 0.5 && c.rotation === 15 && c.scratches > 0.3 && c.scratches < 0.8, JSON.stringify(c)); assert.ok(d.shinL.surface.size === 5 && d.shinL.surface.dents > 0);
+  const art = { kind: 'icon', name: 'wolf-head' }, was = (v) => { const { shinL } = designs.unpack({ shinL: { surface: { pattern: 'hex' }, symbols: [{ art }] } }, v); return [shinL.surface.height, shinL.symbols[0].height]; }; assert.deepEqual([was(2), was(3), was(4)], [[0.3, 0.6], [1.5, 0.6], [1, 1]]);
 });
 
 test('left and right panels match', () => {

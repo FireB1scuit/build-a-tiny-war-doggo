@@ -24,7 +24,7 @@ const round = (x, s = 0.05) => Math.round(x / s) * s;
 /** Battle damage: how many of each per cm² of armour, and how large they are on average (mm: length of a scratch, width of the others). */
 export const WEAR = { scratches: 0, scratchSize: 8, dents: 0, dentSize: 4, bullets: 0, bulletSize: 2.5, wearDepth: 0.35 };
 /** What every surface starts from, whatever the size of the panel. */
-export const SURFACE = { pattern: 'smooth', size: 5, height: 1.5, rotation: 0, margin: 0, art: icon('fleur-de-lys'), ...WEAR, seed: 1 };
+export const SURFACE = { pattern: 'smooth', size: 5, height: 1, rotation: 0, margin: 0, art: icon('fleur-de-lys'), ...WEAR, seed: 1 };
 export const plainPanel = () => ({ surface: { ...SURFACE }, symbols: [] });
 /** How many of something there are on a panel: a few per cm², but at least one. */
 export const countOn = (perCm2, mm2) => (perCm2 > 0 ? Math.max(1, Math.round((perCm2 * mm2) / 100)) : 0);
@@ -33,7 +33,7 @@ export const kitPanel = (pieces, of) => ({ ...plainPanel(), symbols: pieces.map(
 export const kitPiece = (of, q, over = {}) => newSymbol({ kind: 'kit', name: `${of}/${q.id}` }, { id: `k-${of}-${q.id}`, x: q.u, y: q.v, size: round(Math.max(q.w, q.t) * q.step, 0.001), height: 1, gap: 0, ...over });
 
 export const newSymbol = (art, over = {}) => ({
-  id: newId(), art, x: 0, y: 0, size: 12, stretch: 1, rotation: 0, flip: false, relief: 'flat', height: 0.6, soft: 0.35, weight: 0, gap: 0.5,
+  id: newId(), art, x: 0, y: 0, size: 12, stretch: 1, rotation: 0, flip: false, relief: 'flat', height: 1, soft: 0.35, weight: 0, gap: 0.5,
   plate: 'none', plateSize: 1.25, plateHeight: 0.4, hidden: false, sink: 0, rigid: false, sag: 0, reach: 1, bolted: true, ...over,
 });
 /** An accessory starts at the size it was sculpted, scaled up with the panel, and flattened to sit close to it. */
