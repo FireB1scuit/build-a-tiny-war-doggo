@@ -4,14 +4,14 @@ import { splitPieces, fileName, CUTS } from './pieces.js';
 import { pieceToStl, pinsFor } from './stl.js';
 import { initDecoder, loadPrintMesh } from './parts.js';
 
-self.onmessage = async ({ data: { build, pose, cuts, scale, onBed, only } }) => {
+self.onmessage = async ({ data: { build, pose, cuts, scale, onBed, only, made } }) => {
   try {
-    await initDecoder();
+    await initDecoder(); const ready = new Map(made); // armour surfaces and swapped ornaments, sculpted beforehand
     const robot = assemble(build, pose), all = splitPieces(robot, cuts), cutKeys = new Set(cuts.flatMap((c) => CUTS[c].keys));
     const pieces = only ? all.filter((p) => p.name === only) : all;
     const ids = [...new Set(pieces.flatMap((p) => p.parts.map((q) => q.part)))], meshes = new Map();
     let done = 0;
-    await Promise.all(ids.map(async (id) => { meshes.set(id, await loadPrintMesh(id)); self.postMessage({ progress: ++done / ids.length * 0.5, note: 'Loading full-detail parts' }); }));
+    await Promise.all(ids.map(async (id) => { meshes.set(id, ready.get(id) ?? await loadPrintMesh(id)); self.postMessage({ progress: ++done / ids.length * 0.5, note: 'Loading full-detail parts' }); }));
     const files = {};
     pieces.forEach((p, i) => {
       files[`${fileName(p.name)}.stl`] = pieceToStl(p, pinsFor(p, robot.pins, cutKeys), meshes, { scale, onBed }).bytes;

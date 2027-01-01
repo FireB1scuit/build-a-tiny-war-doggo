@@ -24,6 +24,7 @@
     <button id="share">Copy link</button>
   </div>
   <div id="notes">
+    <p id="say" role="status" hidden></p>
     <p id="clash" role="status" hidden></p>
     <p id="balance" hidden></p>
   </div>
@@ -33,10 +34,12 @@
   <header><h1>Build a Tiny War&nbsp;Doggo</h1></header>
   <div class="tabs" role="tablist">
     <button role="tab" id="tab-build" aria-controls="build" aria-selected="false">Build</button>
+    <button role="tab" id="tab-armour" aria-controls="armour" aria-selected="false">Armour</button>
     <button role="tab" id="tab-pose" aria-controls="pose" aria-selected="true">Pose</button>
     <button role="tab" id="tab-print" aria-controls="print" aria-selected="false">Print</button>
   </div>
   <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden></section>
+  <section id="armour" role="tabpanel" aria-labelledby="tab-armour" hidden></section>
   <section id="pose" role="tabpanel" aria-labelledby="tab-pose"></section>
   <section id="print" role="tabpanel" aria-labelledby="tab-print" hidden></section>
 </aside>

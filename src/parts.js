@@ -17,7 +17,9 @@ const twice = (load) => load(false).catch(() => load(true));
 /** For contexts that only need print meshes (the export worker). */
 export async function initDecoder() { await MeshoptDecoder.ready; manifest ??= await twice(loadManifest); }
 /** Volume and weight centre of a part: { solid, skin }, each [mm³, x, y, z]. */
-export const partMass = (id) => manifest[id].mass;
+export const partMass = (id) => manifest[id]?.mass;
+/** Where a part is in its own file, and where the ornaments of an ornament part are. */
+export const partInfo = (id) => manifest[id];
 const printCache = new Map();
 
 /** Decodes one mesh to { positions: Float32Array (mm, source frame), indices: Uint32Array }. */

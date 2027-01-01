@@ -4,13 +4,15 @@
 // PRINT_ERROR mm of the source. Units are mm; part-local coordinates are centred on the
 // source bounding box (centre kept in the manifest so the original frame can be restored).
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, statSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
+import { join, basename, dirname } from 'node:path';
 import { BufferGeometry, BufferAttribute, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
 import manifold from 'manifold-3d';
 import { FRONT } from '../src/rig.js';
+import { repair } from './panels/mesh.mjs';
+import { cutPanels, panelsOf } from './panels/cut.mjs';
 
 const PRINT_ERROR = 0.012;
 const PREVIEW_ERROR = 0.12;
@@ -53,20 +55,41 @@ const frontToe = ({ part: id, axle, tipAxle, struts }) => Object.assign((b) => {
 const tubeIn = (id, lo, hi) => (b) => (lo.every((v, k) => b.min[k] > v) && hi.every((v, k) => b.max[k] < v) ? `${id}-tube` : id);
 const SPLIT = {
   'upper-leg-l': tubeIn('upper-leg-l', [686.8, 597.9, 103.5], [695.9, 607.9, 119.4]),
-  'upper-leg-r': tubeIn('upper-leg-r', [551.3, 599.4, 99.8], [560.4, 609.3, 115.7]),
   'mid-leg-l': tubeIn('mid-leg-l', [681.6, 578.2, 62.9], [699.9, 587, 78.1]),
-  'mid-leg-r': tubeIn('mid-leg-r', [546.6, 579.7, 59.2], [564.9, 588.5, 74.4]),
   'middle-toe': frontToe(FRONT.middle),
   'side-toe': frontToe(FRONT.side),
   // only the bracket that holds the rear toe is used from the one-piece foot: the loose foot parts lack it
   foot: (b) => ([548.9, 631, -35].every((v, k) => b.min[k] > v) && [566.4, 639, -20].every((v, k) => b.max[k] < v) ? 'rear-toe-bracket' : 'drop'),
 };
 
-// Not used by the app: the Mega Bolter whose socket is too wide for the arm ball (the "Fixed" version replaces it).
+// Not used by the app: the Mega Bolter whose socket is too wide for the arm ball (the "Fixed" version replaces it), the
+// second shin plate (the same plate with an eagle, see tools/panels) and right-hand parts that mirror the left ones.
 let solids; // boolean engine, loaded when a worker starts
-const SKIP = new Set(['mega-bolter']);
+const SKIP = new Set(['mega-bolter', 'leg-armor-2', 'upper-leg-r', 'mid-leg-r', 'rear-reactor-r']);
 
-export const slug = (f) => basename(f, '.stl').replace(/ x\d+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+export const slug = (f) => basename(f, '.stl').replace(/ x\d+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^leg-armor-1$/, 'leg-armor');
+
+// Ornaments away from the armour panels become parts of their own, `<part>~<kind>`, so each can be left off or swapped.
+// Most are separate solids, known by their triangle count: every skull in the kit is the same sculpt.
+const ORNAMENT = (id, b) => {
+  const n = b.idx.length / 3;
+  if (n > 16400 && n < 16800) return 'skull';
+  if (n > 15000 && n < 15100 && size(b, 0) < 8) return 'eagle';
+  if (id === 'hip-piston') return n === 3176 ? 'cog' : n === 1368 ? 'plate' : null;
+  return id === 'mid-leg-l' && n === 8208 ? 'plate' : null;
+};
+/** Others are fused on and get cut off: everything inside a box, outside a round tube if there is one. */
+const box = (lo, hi) => ({ lo, hi });
+const FUSED = {
+  'leg-piston': [
+    { kind: 'eagle', ...box([355, 565.45, 90], [363.3, 580.15, 103]), tube: { x: 363.366, z: 96.5, r: 2.56 } },
+    { kind: 'cog', ...box([355, 580.7, 93.2], [359.68, 588, 99.8]) },
+  ],
+  'warhound-mega-bolter-fixed': [
+    ...[[106.4, 112], [64, 69.36]].map(([a, b]) => ({ kind: 'skull', ...box([a, 13.6, 14.5], [b, 18.9, 21.5]) })),
+    ...[[108.78, 114], [62, 66.97]].map(([a, b]) => ({ kind: 'scroll', ...box([a, -25.8, 26.2], [b, -2.6, 31.4]) })),
+  ],
+};
 
 function readStl(file) {
   const b = readFileSync(file);
@@ -115,7 +138,7 @@ function carve(verts, shells, { from, to, shift, boxes, trim, plug }) {
 }
 
 /** Sorts the connected shells of a mesh into named parts. */
-function split({ verts, idx }, rule) {
+function split({ verts, idx }, rule, whole) {
   const root = Uint32Array.from({ length: verts.length / 3 }, (_, i) => i);
   const find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
   for (let i = 0; i < idx.length; i += 3) { root[find(idx[i])] = find(idx[i + 1]); root[find(idx[i + 1])] = find(idx[i + 2]); }
@@ -126,18 +149,19 @@ function split({ verts, idx }, rule) {
     for (let k = 0; k < 3; k++) { const v = verts[idx[i] * 3 + k]; if (v < b.min[k]) b.min[k] = v; if (v > b.max[k]) b.max[k] = v; }
   }
   const parts = new Map(), big = [], small = [];
-  for (const b of shells.values()) { const id = rule(b); if (id) { big.push({ ...b, id }); } else small.push(b); }
+  const extra = (b) => ORNAMENT(whole, b); // joins the nearest larger solid, under a name of its own
+  for (const b of shells.values()) { const kind = extra(b), id = !kind && rule(b); if (id) { big.push({ ...b, id }); } else small.push({ ...b, kind }); }
   for (const b of big) {
     if (small.length) { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(verts, 3)); g.setIndex(new BufferAttribute(Uint32Array.from(b.idx), 1)); b.bvh = new MeshBVH(g); }
   }
   for (const b of small) {
     const c = new Vector3(...b.min.map((m, k) => (m + b.max[k]) / 2)); let best = Infinity;
-    for (const o of big) { const d = o.bvh.closestPointToPoint(c, {}, 0, best)?.distance ?? Infinity; if (d < best) { best = d; b.id = o.id; } }
+    for (const o of big) { const d = o.bvh.closestPointToPoint(c, {}, 0, best)?.distance ?? Infinity; if (d < best) { best = d; b.id = b.kind ? `${o.id}~${b.kind}` : o.id; } }
   }
   let all = [...big, ...small];
   if (rule.carve) ({ verts, shells: all } = carve(verts, all, rule.carve));
   for (const b of all) { const l = parts.get(b.id) ?? []; for (const v of b.idx) l.push(v); parts.set(b.id, l); }
-  parts.delete('drop');
+  for (const id of parts.keys()) if (id.startsWith('drop')) parts.delete(id);
   return [...parts].map(([id, faces]) => {
     const map = new Map(), kept = [], out = [];
     for (const v of faces) { if (!map.has(v)) { map.set(v, kept.length / 3); kept.push(verts[v * 3], verts[v * 3 + 1], verts[v * 3 + 2]); } out.push(map.get(v)); }
@@ -191,11 +215,36 @@ function encode(verts, indices, centre, scale) {
 async function convert(file) {
   await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready]);
   if (!solids) { solids = await manifold(); solids.setup(); }
-  const whole = weld(readStl(file)), rule = SPLIT[slug(file)];
-  return (rule ? split(whole, rule) : [{ id: slug(file), ...whole }]).map((m) => pack(m, basename(file)));
+  const id = slug(file), dir = dirname(file);
+  return split(weld(readStl(file)), SPLIT[id] ?? (() => id), id).flatMap((m) => finish(m, dir)).map((m) => pack(m, basename(file)));
 }
 
-function pack({ id, verts, idx }, source) {
+const boxesOf = (parts) => parts.map(({ verts }) => { const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]; for (let i = 0; i < verts.length; i++) { min[i % 3] = Math.min(min[i % 3], verts[i]); max[i % 3] = Math.max(max[i % 3], verts[i]); } return { c: min.map((m, k) => +((m + max[k]) / 2).toFixed(3)), s: min.map((m, k) => +(max[k] - m).toFixed(3)) }; });
+/** Takes armour surfaces and fused ornaments off a part. Returns it with any new parts that came loose. */
+function finish(m, dir) {
+  const { Manifold, Mesh } = solids, { id, verts, idx } = m;
+  const pieces = (x) => { const g = x.getMesh(), v = new Float32Array((g.vertProperties.length / g.numProp) * 3); for (let i = 0; i < v.length / 3; i++) for (let k = 0; k < 3; k++) v[i * 3 + k] = g.vertProperties[i * g.numProp + k]; return { verts: v, idx: g.triVerts.slice() }; };
+  const merged = (list) => { const V = [], I = []; for (const p of list) { const at = V.length / 3; for (const q of p.verts) V.push(q); for (const q of p.idx) I.push(q + at); } return { verts: new Float32Array(V), idx: new Uint32Array(I) }; };
+  if (id.includes('~')) return [{ ...m, anchors: boxesOf(shellList(m)) }];
+  if (!panelsOf(id).length && !FUSED[id]) return [m];
+  const soup = new Float32Array(idx.length * 3); for (let i = 0; i < idx.length; i++) for (let k = 0; k < 3; k++) soup[i * 3 + k] = verts[idx[i] * 3 + k];
+  const fixed = repair(soup); let bits = new Manifold(new Mesh({ numProp: 3, vertProperties: fixed.verts, triVerts: fixed.idx })).decompose(); const off = new Map();
+  for (const f of FUSED[id] ?? []) {
+    let tool = Manifold.cube(f.hi.map((v, k) => v - f.lo[k])).translate(f.lo); if (f.tube) tool = tool.subtract(Manifold.cylinder(40, f.tube.r, f.tube.r, 96, true).rotate([90, 0, 0]).translate([f.tube.x, (f.lo[1] + f.hi[1]) / 2, f.tube.z]));
+    const got = []; bits = bits.flatMap((b) => { const piece = b.intersect(tool); if (!(piece.volume() > 1e-3)) return [b]; got.push(...piece.decompose().filter((p) => p.volume() > 0.01)); return b.subtract(tool).decompose().filter((p) => p.volume() > 0.01); });
+    if (!got.length) throw new Error(`nothing to cut off ${id}`); off.set(f.kind, [...(off.get(f.kind) ?? []), merged(got.map(pieces))]);
+  }
+  if (panelsOf(id).length) bits = cutPanels(id, bits, solids, dir);
+  return [{ id, ...merged(bits.map(pieces)) }, ...[...off].map(([kind, list]) => ({ id: `${id}~${kind}`, ...merged(list), anchors: boxesOf(list) }))];
+}
+function shellList({ verts, idx }) {
+  const root = Uint32Array.from({ length: verts.length / 3 }, (_, i) => i), find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; }, out = new Map();
+  for (let i = 0; i < idx.length; i += 3) { root[find(idx[i])] = find(idx[i + 1]); root[find(idx[i + 1])] = find(idx[i + 2]); }
+  for (const i of idx) { const r = find(i); if (!out.has(r)) out.set(r, []); out.get(r).push(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]); }
+  return [...out.values()].map((v) => ({ verts: v }));
+}
+
+function pack({ id, verts, idx, anchors }, source) {
   if (!verts.length || verts.some(Number.isNaN)) throw new Error(`${id}: bad mesh`);
   const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
   for (let i = 0; i < verts.length; i++) { min[i % 3] = Math.min(min[i % 3], verts[i]); max[i % 3] = Math.max(max[i % 3], verts[i]); }
@@ -203,7 +252,7 @@ function pack({ id, verts, idx }, source) {
   const scale = Math.max(...min.map((m, k) => max[k] - m)) / 2 / 32767;
   const simple = (error) => MeshoptSimplifier.simplify(idx, verts, 3, 0, error, ['ErrorAbsolute'])[0];
   const print = simple(PRINT_ERROR), mass = massOf(verts, print, min, max);
-  return { id, source, sourceTriangles: idx.length / 3, centre, scale, min, max, mass, print: encode(verts, print, centre, scale), preview: encode(verts, simple(PREVIEW_ERROR), centre, scale) };
+  return { id, source, sourceTriangles: idx.length / 3, centre, scale, min, max, mass, anchors, print: encode(verts, print, centre, scale), preview: encode(verts, simple(PREVIEW_ERROR), centre, scale) };
 }
 
 if (!isMainThread) {
@@ -213,7 +262,7 @@ if (!isMainThread) {
   mkdirSync(out, { recursive: true });
   const queue = readdirSync(src).filter((f) => /\.stl$/i.test(f)).filter((f) => !SKIP.has(slug(f))).map((f) => join(src, f))
     .sort((a, b) => statSync(b).size - statSync(a).size);
-  const results = [];
+  const results = [], was = new Set(readdirSync(out));
   await Promise.all(Array.from({ length: 6 }, () => new Promise((res, rej) => {
     const w = new Worker(new URL(import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: 4096 } });
     const next = () => { const f = queue.shift(); if (f) w.postMessage(f); else w.terminate().then(res); };
@@ -225,10 +274,11 @@ if (!isMainThread) {
   for (const r of results) {
     writeFileSync(join(out, `${r.id}.bin`), Buffer.concat([r.print.vb, r.print.ib]));
     const desc = (m, at) => ({ offset: at, vbytes: m.vb.length, ibytes: m.ib.length, vertices: m.vertices, indices: m.indices });
-    manifest[r.id] = { source: r.source, sourceTriangles: r.sourceTriangles, centre: r.centre, scale: r.scale, min: r.min, max: r.max, mass: r.mass, print: desc(r.print, 0), preview: desc(r.preview, offset) };
+    manifest[r.id] = { source: r.source, sourceTriangles: r.sourceTriangles, centre: r.centre, scale: r.scale, min: r.min, max: r.max, mass: r.mass, anchors: r.anchors, print: desc(r.print, 0), preview: desc(r.preview, offset) };
     chunks.push(r.preview.vb, r.preview.ib); offset += r.preview.vb.length + r.preview.ib.length;
     console.log(r.id.padEnd(28), String(r.sourceTriangles).padStart(8), '→ print', String(r.print.indices / 3).padStart(7), `${((r.print.vb.length + r.print.ib.length) / 1e6).toFixed(2)}MB`, ' preview', r.preview.indices / 3);
   }
+  for (const f of was) if (f.endsWith('.bin') && f !== 'preview.bin' && !manifest[f.slice(0, -4)]) { unlinkSync(join(out, f)); console.log('removed', f); } // from parts that no longer exist
   writeFileSync(join(out, 'preview.bin'), Buffer.concat(chunks));
   writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 1));
   console.log('preview total', (offset / 1e6).toFixed(2), 'MB');

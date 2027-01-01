@@ -11,11 +11,13 @@ import { weigh, balance } from '../src/balance.js';
 import { pieceToStl, pinsFor } from '../src/stl.js';
 import { POSES, makePose, mirrorPose } from '../src/poses.js';
 import { readMesh, manifest } from '../tools/node-meshes.mjs';
+import { kitSpots } from '../src/armour/designs.js';
+import { plainArmour } from '../tools/node-panels.mjs';
 
-const cache = new Map();
+const cache = new Map(), surfaces = await plainArmour(); // armour surfaces are built, not stored
 const mesh = (id) => {
   if (!cache.has(id)) {
-    const m = readMesh(id), g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(m.positions, 3)); g.setIndex(new BufferAttribute(m.indices.slice(), 1));
+    const m = surfaces.get(id) ?? readMesh(id), g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(m.positions, 3)); g.setIndex(new BufferAttribute(m.indices.slice(), 1));
     cache.set(id, { ...m, bvh: new MeshBVH(g), geo: g });
   }
   return cache.get(id);
@@ -29,13 +31,14 @@ function inside(p, world) {
 const poses = { rest: restPose(), bent: { ...restPose(), 'legL.hip': 35, 'legL.knee': 30, 'legL.shin': -20, 'legL.splay': -10, 'legR.splay': -15, 'legR.twist': 10, 'legR.hip': -15, 'legR.shin': 25, waist: 30, 'head.yaw': 10, 'armL.pitch': 10, 'armR.yaw': -10 } };
 
 test('uses the quantities printed on the kit', () => {
-  const n = {}; for (const p of assemble(defaultBuild(), restPose()).parts) if (p.split !== 'rod') n[p.part] = (n[p.part] ?? 0) + 1;
-  for (const [id, m] of Object.entries(manifest)) { const x = / x(\d+)\.stl$/.exec(m.source); if (x && id !== 'plasma-cylinder') assert.equal(n[id], +x[1], `${m.source}`); }
+  const n = {}; for (const p of assemble({ ...defaultBuild(), ...kitSpots() }, restPose()).parts) if (p.split !== 'rod' || p.spot) n[p.part] = (n[p.part] ?? 0) + 1;
+  const sources = new Set(Object.values(manifest).map((m) => m.source));
+  for (const [id, m] of Object.entries(manifest)) { const x = / x(\d+)\.stl$/.exec(m.source); if (x && id !== 'plasma-cylinder') assert.equal(n[id], +x[1] * (/Leg Armor 1/.test(m.source) || (/ L x1/.test(m.source) && !sources.has(m.source.replace(' L x1', ' R x1'))) ? 2 : 1), `${id} of ${m.source}`); } // one armour shape serves both sides
   assert.equal(assemble({ ...defaultBuild(), weaponL: 'plasma', weaponR: 'plasma' }, restPose()).parts.filter((p) => p.part === 'plasma-cylinder').length, 4);
 });
 
 test('every weapon fits both arms', () => {
-  for (const w of Object.keys(WEAPONS)) for (const p of assemble({ ...defaultBuild(), weaponL: w, weaponR: w }, restPose()).parts) assert.ok(manifest[p.part], p.part);
+  for (const w of Object.keys(WEAPONS)) for (const p of assemble({ ...defaultBuild(), weaponL: w, weaponR: w }, restPose()).parts) assert.ok(manifest[p.part] ?? surfaces.get(p.part), p.part);
 });
 
 for (const [name, pose] of Object.entries(poses)) test(`hidden pegs bite into both parts (${name} pose)`, () => {
@@ -159,7 +162,7 @@ test('balance check knows what stands and what falls', () => {
   assert.equal(mid.area.length, 4); assert.ok(Math.abs(mid.margin - 10) < 1e-9 && mid.verdict === 'stands');
   assert.ok(Math.abs(front.margin + 4) < 1e-9 && front.verdict === 'falls' && front.towards === 'forwards');
   assert.equal(balance(new Vector3(12, 0, 100), square, 0).towards, 'to its left');
-  const build = defaultBuild(), { centre, volume } = weigh(assemble(build, restPose()).parts, (id) => manifest[id].mass);
+  const build = defaultBuild(), { centre, volume } = weigh(assemble(build, restPose()).parts, (id) => manifest[id]?.mass);
   assert.ok(Math.abs(centre.x) < 10 && centre.z > 0 && volume > 1e6 && volume < 2.5e6, `${centre.toArray()} ${volume}`);
 });
 

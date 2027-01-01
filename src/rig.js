@@ -24,6 +24,7 @@ export const SIDES = ['L', 'R'];
 // order: Euler order used to compose the joint. Limits are degrees unless unit is mm.
 // Limits come from tools/measure-limits.mjs (first real collision between parts).
 import LIMITS from './limits.json' with { type: 'json' };
+import { ornamentsOn, slotsOn, SPOTS } from './armour/slots.js';
 
 const J = (id, label, node, axis, extra = {}) => ({ id, label, node, axis, min: -20, max: 20, unit: '°', ...extra });
 const legJoints = (s, name) => [
@@ -60,10 +61,10 @@ for (const j of JOINTS) {
 }
 export const JOINT = Object.fromEntries(JOINTS.map((j) => [j.id, j]));
 
-/** Limits for a joint given the build: each weapon has its own, and the shin plate design affects the ankle. */
+/** Limits for a joint given the build: each weapon has its own. */
 export function jointRange(id, build) {
   const j = JOINT[id], m = /^(arm|leg)([LR])\.(\w+)$/.exec(id);
-  const l = m && LIMITS[m[1] === 'arm' ? `weapon.${build[`weapon${m[2]}`]}.${m[3]}` : `leg.${m[3]}@${build[`shin${m[2]}`]}`];
+  const l = m && LIMITS[m[1] === 'arm' ? `weapon.${build[`weapon${m[2]}`]}.${m[3]}` : `leg.${m[3]}`];
   // the weapon table is measured on the left arm; turning and rolling mirror on the right
   if (l && m[1] === 'arm' && m[2] === 'R' && m[3] !== 'pitch') return { min: -l[1], max: -l[0] };
   return l ? { min: l[0], max: l[1] } : { min: j.min, max: j.max };
@@ -142,11 +143,11 @@ export const WEAPONS = {
   volkite: { label: 'Volkite Destructor', parts: [['volkite-fixed', gun([31.642, 41.132, 35.494], [0, -1, 0], [0, 0, 1])]] },
   claw: { label: 'Ursus Claw', parts: [['ursus-claw', gun([0, 0, 15.721], [0, -1, 0], [0, 0, 1])]] },
 };
-export const SHIN_ARMOUR = { eagle: 'Aquila plate', plain: 'Cross plate' };
 
 export const defaultBuild = () => ({
-  weaponL: 'bolter', weaponR: 'plasma', shinL: 'plain', shinR: 'eagle',
+  weaponL: 'bolter', weaponR: 'plasma',
   voidGens: true, exhaust: true, cables: true, pistons: true,
+  ...Object.fromEntries(Object.keys(SPOTS).map((k) => [k, 'none'])), // ornaments of the kit: none, kit, or an accessory
 });
 
 // ---------------------------------------------------------------- fixed geometry
@@ -159,10 +160,9 @@ const ARM_DX = 5.2;                                 // arms are exported pulled 
 const ARM_BALL = { L: V(697.528 - ARM_DX, 578.1, 196.848), R: V(540.18 + ARM_DX + 0.9, 578.1, 196.848) };
 const HIP_X = 16.202;
 
-// right-hand STL → left-hand geometry
+// right-hand STL → left-hand geometry. Other right-hand parts are the left one in a mirror, or (mid leg) the very same part.
 const R2L = {
-  'upper-leg-r': mul(T(1247.233, -1.452, 3.672), MIRROR),
-  'mid-leg-r': mul(mirrorAbout(690.97), T(135.002, -1.452, 3.672)),
+  'mid-leg': mirrorAbout(690.97),
   'lower-leg-r': mul(new Matrix4().set(-1, 0, 0, 1250.654, 0, 0.9412, -0.338, 55.301, 0, 0.338, 0.9412, -199.312, 0, 0, 0, 1).invert()),
 };
 
@@ -231,15 +231,12 @@ const RAIL = (() => {
   const x = V(1, 0, 0), out = new Matrix4().makeBasis(x, new Vector3().crossVectors(up, x), up);
   return mul(at(...SHIN), T(...a.clone().lerp(b, 0.5)), out);
 })();
-const clip = (bottom, top, x, mirrored) => {
-  const a = V(x, ...bottom), b = V(x, ...top), up = b.clone().sub(a).normalize(), X = V(1, 0, 0);
+/** Shin plate → shin, by the two ends of the clip on its back. */
+const PLATE = (() => {
+  const a = V(690.02, 558.92, -2.47), b = V(690.02, 569.6, 31.13), up = b.clone().sub(a).normalize(), X = V(1, 0, 0);
   const frame = mul(T(...a.clone().lerp(b, 0.5)), new Matrix4().makeBasis(X, new Vector3().crossVectors(up, X), up));
-  return mul(T(0, 0.25, 0.7), mirrored ? MIRROR : new Matrix4(), frame.invert());
-};
-const PLATE = {
-  plain: { part: 'leg-armor-1', P: (m) => mul(RAIL, clip([558.92, -2.47], [569.6, 31.13], 690.02, m)) },
-  eagle: { part: 'leg-armor-2', P: (m) => mul(RAIL, clip([578.83, 1.05], [578.79, 36.31], 555.95, m)) },
-};
+  return mul(RAIL, T(0, 0.25, 0.7), frame.invert());
+})();
 
 // Ring that joins ball peg and thigh. Turned round so its three piston balls line up with the groin's.
 // The ring turns freely on its peg: the thigh swings 12° forward, then takes the ring along for up to 20°
@@ -409,7 +406,12 @@ const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 *
  */
 export function assemble(build, pose) {
   const N = nodeMatrices(pose), out = [], pins = [], joins = [];
-  const add = (key, part, name, node, matrix, extra) => out.push({ key, part, name, node, matrix, ...extra });
+  const add = (key, part, name, node, matrix, extra) => {
+    out.push({ key, part, name, node, matrix, ...extra });
+    // the surface of each armour panel, and the kit's loose ornaments, ride along with the part they belong to
+    for (const [slot, panel, label] of slotsOn(part, key)) { out.push({ key: `${key}@${slot}`, of: key, part: `@${slot}`, slot, panel, name: label, node, matrix, mirrored: matrix.determinant() < 0, mat: extra.mat }); joins.push({ between: [key, `${key}@${slot}`], cuts: [] }); }
+    for (const o of ornamentsOn(part, extra.split)) { const what = build[o.spot] ?? 'none'; if (what === 'none') continue; const { spans, piston, ends, ...own } = extra; out.push({ ...own, key: `${key}~${o.spot}`, of: key, part: what === 'kit' ? o.mesh : `${o.mesh}=${what}${matrix.determinant() < 0 ? '!' : ''}`, spot: o.spot, name, node, matrix, mat: 'symbol', split: undefined, mirrored: matrix.determinant() < 0 }); joins.push({ between: [key, `${key}~${o.spot}`], cuts: [] }); }
+  };
   // join: two parts that overlap already. pin: a join that also needs a hidden peg to become solid.
   // `cuts` lists the cut names that separate them.
   const join = (a, b, ...cuts) => joins.push({ between: [a, b], cuts });
@@ -430,7 +432,7 @@ export function assemble(build, pose) {
     add(`arm${s}`, `arm-${l}`, `${s === 'L' ? 'Left' : 'Right'} arm mount`, 'torso', torso(s === 'L' ? -ARM_DX : ARM_DX + 0.9), { mat: 'frame' });
     join(`arm${s}`, 'torso', `shoulder${s}`);
     join(`reactor${s}`, 'torso', `reactor${s}`);
-    add(`reactor${s}`, `rear-reactor-${l}`, `${s === 'L' ? 'Left' : 'Right'} reactor`, 'torso', torso(-0.85), { mat: 'armour' });
+    add(`reactor${s}`, 'rear-reactor-l', `${s === 'L' ? 'Left' : 'Right'} reactor`, 'torso', s === 'L' ? torso(-0.85) : mul(torso(-0.85, -0.15), mirrorAbout(1240.35 / 2)), { mat: 'armour' });
     if (build.voidGens) {
       join(`void${s}`, `reactor${s}`);
       add(`void${s}`, 'void-gens', 'Void shield generator', 'torso', mul(torso(-0.85, 0, -0.3), m), { mat: 'metal' });
@@ -468,18 +470,17 @@ export function assemble(build, pose) {
     const spans = (r) => r.spans.map((q) => ({ a: q.a.clone().applyMatrix4(B), b: q.b.clone().applyMatrix4(B), r: q.r }));
     const legAdd = (key, left, name, node, P, mat, right) => {
       const own = s === 'R' && right;
-      add(key + s, own ? right : left, `${side} ${name}`, node + s, mul(B, c[node], P, own ? R2L[right] ?? new Matrix4() : new Matrix4()), { mat });
+      add(key + s, own && right !== 'mid-leg' ? right : left, `${side} ${name}`, node + s, mul(B, c[node], P, own ? R2L[right] : new Matrix4()), { mat });
     };
     legAdd('hipBall', 'hip-joint', 'hip ball', 'hip', at(642.414, 601.549, 132.612), 'frame');
     const ring = ringTurn(pose, s);
     legAdd('hipRing', 'hip-to-leg-joint', 'hip ring', 'hip', mul(ring, RING), 'frame');
-    legAdd('thigh', 'upper-leg-l', 'upper leg', 'thigh', at(...THIGH), 'armour', 'upper-leg-r');
-    legAdd('mid', 'mid-leg-l', 'mid leg', 'knee', at(...MID), 'frame', 'mid-leg-r');
+    legAdd('thigh', 'upper-leg-l', 'upper leg', 'thigh', at(...THIGH), 'armour');
+    legAdd('mid', 'mid-leg-l', 'mid leg', 'knee', at(...MID), 'frame', 'mid-leg');
     legAdd('lower', 'lower-leg-l', 'lower leg', 'shin', at(...SHIN), 'frame', 'lower-leg-r');
     join(`hipBall${s}`, `hipRing${s}`);
-    const plate = PLATE[build[`shin${s}`]];
     join(`plate${s}`, `lower${s}`, `plate${s}`);
-    add(`plate${s}`, plate.part, `${side} shin armour`, `shin${s}`, mul(B, c.shin, plate.P(s === 'R')), { mat: 'armour' });
+    add(`plate${s}`, 'leg-armor', `${side} shin armour`, `shin${s}`, mul(B, c.shin, PLATE), { mat: 'armour' });
     legAdd('foot', 'foot-middle', 'foot', 'ankle', FOOT_BLOCK, 'frame');
     // the bracket is part of the foot; with loose toes it is left out, as in the kit (see splitPieces)
     legAdd('heel', 'rear-toe-bracket', 'rear toe bracket', 'ankle', at(...SOLE), 'armour');
@@ -517,9 +518,9 @@ export function assemble(build, pose) {
       LEG_PISTONS.forEach((p, i) => ball(`anklePiston${i}`, 'leg-piston', p.a, p.ad, c.shin, p.b, p.bd, c.ankle, [`lower${s}`, `foot${s}`], `ankle${s}`, `ankle${s}`));
     }
     for (const [key, part, low, up, home, cut] of [['thighPiston', 'upper-leg-piston', 'mid', 'thigh', at(...THIGH), 'knee'], ['kneePiston', 'knee-pistons', 'lower', 'mid', at(...MID), 'shin']]) {
-      const upNode = up === 'mid' ? 'knee' : up, r = tubePiston(part, c[cut], c[upNode]), tube = `${up}Tube${s}`, left = TUBE_PISTON[part].tube, own = left.replace('-l-', '-r-');
-      const P = mul(c[upNode], home, s === 'R' ? R2L[own.replace('-tube', '')] : new Matrix4());
-      add(tube, s === 'R' ? own : left, `${side} ${up === 'mid' ? 'mid' : 'upper'} leg`, upNode + s, mul(B, ...(build.pistons ? [r.swivel] : []), P), { mat: up === 'mid' ? 'frame' : 'armour' });
+      const upNode = up === 'mid' ? 'knee' : up, r = tubePiston(part, c[cut], c[upNode]), tube = `${up}Tube${s}`, left = TUBE_PISTON[part].tube;
+      const P = mul(c[upNode], home, s === 'R' && up === 'mid' ? R2L['mid-leg'] : new Matrix4());
+      add(tube, left, `${side} ${up === 'mid' ? 'mid' : 'upper'} leg`, upNode + s, mul(B, ...(build.pistons ? [r.swivel] : []), P), { mat: up === 'mid' ? 'frame' : 'armour' });
       for (const x of r.hold) pin([tube, up + s], x, B);
       if (!build.pistons) continue;
       add(key + s, part, `${side} knee piston`, cut + s, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: { length: r.length, min: r.minLength, stretch: r.k }, spans: spans(r) });

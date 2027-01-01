@@ -4,8 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 
 // Model files keep their names between releases, so their addresses carry a fingerprint of the whole set. Without it
 // a browser can pair a new parts list with an old mesh file from its cache, and nothing loads.
-const models = new URL('./public/models/', import.meta.url), hash = createHash('sha256');
-for (const f of readdirSync(models).sort()) hash.update(f).update(readFileSync(new URL(f, models)));
+const hash = createHash('sha256');
+for (const dir of ['models', 'panels']) { const at = new URL(`./public/${dir}/`, import.meta.url); for (const f of readdirSync(at).sort()) hash.update(f).update(readFileSync(new URL(f, at))); }
 
 // Served from https://<user>.github.io/build-a-tiny-war-doggo/
 export default defineConfig({

@@ -1,37 +1,43 @@
-import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial, Color } from 'three';
-import { loadPreviews, partMass } from './parts.js';
+import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial } from 'three';
+import { deflateSync, inflateSync } from 'fflate';
+import { loadPreviews, partMass, partInfo } from './parts.js';
 import { RobotView, PALETTE } from './model.js';
 import { createScene, thumbnails } from './scene.js';
-import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, HOLD_KEYS, clampJoint, fitAnkles } from './rig.js';
+import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, JOINTS, BODY_KEYS, HOLD_KEYS, clampJoint, fitAnkles } from './rig.js';
 import { Poser, TARGETS, targetFor, makeSole } from './poser.js';
 import { POSES, makePose, mirrorPose, levelFoot } from './poses.js';
 import { CUT_GROUPS, CUTS, PRINT_PRESETS, splitPieces } from './pieces.js';
 import { findClashes } from './clash.js';
 import { checkBalance, explain } from './balance.js';
 import { createBalanceView } from './balance-view.js';
+import { PanelStore } from './armour/panels.js';
+import { artsOf, Designs, kitSpots, spotOk } from './armour/designs.js';
+import { Forge } from './armour/forge.js';
+import { SPOTS } from './armour/slots.js';
+import { addUploads, loadUploads, uploadsIn } from './armour/uploads.js';
+import { ArmourTab } from './ui/armour.js';
+import { setKit } from './ui/library.js';
+import { $, block, btn, el, keepFocus, slider } from './ui/dom.js';
 
-const $ = (s, r = document) => r.querySelector(s);
-/** el('button', { class, onclick, ... }, ...children) */
-function el(tag, props = {}, ...kids) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (k in n && k !== 'list' && typeof v !== 'string') n[k] = v; else n.setAttribute(k, v === true ? '' : v); }
-  n.append(...kids.flat().filter((k) => k != null && k !== false)); return n;
-}
-const block = (title, ...kids) => el('div', { class: 'block' }, title && el('h2', {}, title), ...kids);
-
-const state = { build: defaultBuild(), pose: restPose(), cuts: ['neck', 'weapons', 'waist'], scale: 100, onBed: true, explode: 0, colours: { ...PALETTE } };
+const state = { build: defaultBuild(), pose: restPose(), cuts: ['neck', 'weapons', 'waist'], scale: 100, onBed: true, explode: 0, colours: { ...PALETTE }, armour: {} };
 let tab = 'pose';
 
 // ---------------------------------------------------------------- saving
 const KEY = 'tiny-war-doggo';
-function pack() {
+const changed = (o, base) => Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== base[k]));
+/** brief: for links, which leave out what can be made again. */
+function pack(brief) {
   const p = {}; for (const [k, v] of Object.entries(state.pose)) if (Math.abs(v) > 0.05) p[k] = Math.round(v * 10) / 10;
-  return { b: state.build, p, c: state.cuts, s: state.scale, k: state.colours };
+  return { v: 2, b: changed(state.build, defaultBuild()), p, c: state.cuts, s: state.scale, k: changed(state.colours, PALETTE), a: designs.pack(state.armour, brief) };
 }
-function unpack(d) {
-  const base = defaultBuild(), b = { ...base };
+/** linked: from a copied link, so it should look just as it did when it was copied. */
+function unpack(d, linked) {
+  const base = defaultBuild(), b = { ...base }, old = d.v !== 2 && linked; // from before armour could be changed: every robot had the kit's own
   for (const k of Object.keys(base)) if (typeof d.b?.[k] === typeof base[k]) b[k] = d.b[k];
-  for (const s of ['L', 'R']) { if (!WEAPONS[b[`weapon${s}`]]) b[`weapon${s}`] = base[`weapon${s}`]; if (!SHIN_ARMOUR[b[`shin${s}`]]) b[`shin${s}`] = base[`shin${s}`]; }
+  for (const s of ['L', 'R']) if (!WEAPONS[b[`weapon${s}`]]) b[`weapon${s}`] = base[`weapon${s}`];
+  for (const k of Object.keys(SPOTS)) if (!spotOk(b[k])) b[k] = 'none'; if (old) Object.assign(b, kitSpots());
+  const shin = (s, or) => ((d.b?.[`shin${s}`] ?? or) === 'eagle' ? 'shinEagle' : 'shin');
+  state.armour = old ? designs.kitAll({ shinL: shin('L', 'plain'), shinR: shin('R', 'eagle') }) : designs.unpack(d.a);
   state.build = b; state.pose = restPose();
   for (const j of JOINTS) if (Number.isFinite(d.p?.[j.id])) state.pose[j.id] = clampJoint(j.id, d.p[j.id], b);
   state.pose = fitAnkles(state.pose, b);
@@ -39,18 +45,19 @@ function unpack(d) {
   for (const k of HOLD_KEYS) state.pose[k] = d.p?.[k] ? 1 : 0;
   if (Array.isArray(d.c)) state.cuts = d.c.filter((c) => CUTS[c]);
   if (d.s >= 10 && d.s <= 400) state.scale = d.s;
-  for (const k of Object.keys(PALETTE)) if (/^#[0-9a-f]{6}$/i.test(d.k?.[k])) state.colours[k] = d.k[k];
+  for (const k of Object.keys(PALETTE)) state.colours[k] = /^#[0-9a-f]{6}$/i.test(d.k?.[k]) ? d.k[k] : PALETTE[k];
 }
-const encode = () => btoa(JSON.stringify(pack())).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const decode = (t) => JSON.parse(atob(t.replace(/-/g, '+').replace(/_/g, '/')));
+const toText = (b) => btoa(Array.from(b, (c) => String.fromCharCode(c)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), fromText = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const encode = () => toText(deflateSync(new TextEncoder().encode(JSON.stringify(pack(true))), { level: 9 }));
+const decode = (t, packed) => JSON.parse(new TextDecoder().decode(packed ? inflateSync(fromText(t)) : fromText(t)));
 function restore() {
-  try { if (location.hash.startsWith('#r=')) { unpack(decode(location.hash.slice(3))); history.replaceState(null, '', location.pathname); return true; } } catch { /* damaged link: fall through to the last session */ }
+  try { const m = /^#([rz])=(.+)/.exec(location.hash); if (m) { unpack(decode(m[2], m[1] === 'z'), true); history.replaceState(null, '', location.pathname); return true; } } catch { /* damaged link: fall through to the last session */ }
   try { const t = localStorage.getItem(KEY); if (t) { unpack(JSON.parse(t)); return true; } } catch { /* storage blocked or damaged */ }
   return false;
 }
 
 const undoStack = []; let at = -1;
-const snap = () => JSON.stringify({ build: state.build, pose: state.pose });
+const snap = () => JSON.stringify({ build: state.build, pose: state.pose, armour: state.armour });
 function commit() {
   const s = snap();
   if (undoStack[at] !== s) { undoStack.length = ++at; undoStack.push(s); if (undoStack.length > 200) { undoStack.shift(); at--; } }
@@ -58,13 +65,13 @@ function commit() {
   history_(); checkClashes();
 }
 function history_() { $('#undo').disabled = at <= 0; $('#redo').disabled = at >= undoStack.length - 1; }
-function travel(d) { if (!undoStack[at + d]) return; at += d; Object.assign(state, JSON.parse(undoStack[at])); refresh(); history_(); checkClashes(); drawPanels(); }
+function travel(d) { if (!undoStack[at + d]) return; at += d; Object.assign(state, JSON.parse(undoStack[at])); refresh(); history_(); checkClashes(); drawPanels(); armourTab.mark(); }
 
 // ---------------------------------------------------------------- start
 const stage = createScene($('#view'));
 const balanceView = createBalanceView(); stage.scene.add(balanceView.group);
 let sole, showBalance = true;
-let view, poser, robot, pieces = [], thumbs = {}, centre = new Vector3();
+let designs, forge, armourTab, view, poser, robot, pieces = [], thumbs = {}, centre = new Vector3();
 const PIECE_COLOURS = ['#c8553d', '#3d7ea6', '#e0a526', '#5b8f5a', '#8c6bb1', '#d98880', '#4fa3a0', '#b07d3c', '#7087c9', '#9aa84f', '#c46a9b', '#6c7a89'];
 const pieceMaterials = PIECE_COLOURS.map((c) => new MeshStandardMaterial({ color: c, roughness: 0.65 }));
 const clashMaterial = new MeshStandardMaterial({ color: '#ff4b3a', emissive: '#a01508', emissiveIntensity: 0.6, roughness: 0.5 });
@@ -72,13 +79,13 @@ let clashing = new Set();
 
 function makeThumbs(g) {
   const jobs = Object.entries(WEAPONS).map(([id, w]) => ({ id, dir: [-1, -0.75, 0.55], meshes: w.parts.map(([part, m]) => [g.get(part), m]) }));
-  for (const id of Object.keys(SHIN_ARMOUR)) { const p = assemble({ ...defaultBuild(), shinL: id }, restPose()).parts.find((q) => q.key === 'plateL'); jobs.push({ id: `plate-${id}`, dir: [-0.35, -1, 0.1], meshes: [[g.get(p.part), p.matrix]] }); }
   return thumbnails(jobs);
 }
 
 // ---------------------------------------------------------------- drawing the robot
 function refresh() {
-  robot = assemble(state.build, state.pose); view.update(robot.parts);
+  robot = assemble(state.build, state.pose);
+  forge.update(robot.parts, (slot) => designs.of(state.armour, slot), { live: armourTab?.live, first: armourTab?.slot }); view.update(robot.parts);
   const printing = tab === 'print';
   if (printing) {
     pieces = splitPieces(robot, state.cuts);
@@ -91,22 +98,26 @@ function refresh() {
       const d = box.getCenter(new Vector3()).sub(whole).multiplyScalar(state.explode / 160); if (p.keys.has('groin')) d.set(0, 0, 0);
       for (const m of ms) { m.material = pieceMaterials[i % pieceMaterials.length]; m.matrix.elements[12] += d.x; m.matrix.elements[13] += d.y; m.matrix.elements[14] += d.z; m.matrixWorldNeedsUpdate = true; }
     });
-  } else for (const [k, m] of view.meshes) { m.visible = true; m.material = clashing.has(k) ? clashMaterial : view.materials[m.userData.info.mat]; }
+  } else for (const [k, m] of view.meshes) { m.visible = true; const { info } = m.userData; m.material = clashing.has(k) || clashing.has(info.of) ? clashMaterial : view.material(info); }
   if (poser && !poser.dragging) poser.place();
   drawBalance(); syncFields(); stage.invalidate();
 }
 
 function drawBalance() {
-  const on = showBalance && tab !== 'print', note = $('#balance'); balanceView.group.visible = on; note.hidden = !on; if (!on) return;
-  const r = checkBalance(robot.parts, partMass, sole.feet(state.pose));
+  const on = showBalance && (tab === 'pose' || tab === 'build'), note = $('#balance'); balanceView.group.visible = on; note.hidden = !on; if (!on) return;
+  const r = checkBalance(robot.parts, (part) => forge.mass(part) ?? partMass(part), sole.feet(state.pose));
   balanceView.update(r, r.centre, r.ground); note.dataset.verdict = r.verdict; note.textContent = explain(r);
 }
+
+let sayTimer;
+/** A short message over the view. */
+function say(text, bad) { const n = $('#say'); n.textContent = text; n.hidden = false; n.classList.toggle('bad', !!bad); clearTimeout(sayTimer); sayTimer = setTimeout(() => { n.hidden = true; }, bad ? 9000 : 5000); }
 
 let clashTimer;
 function checkClashes() {
   clearTimeout(clashTimer);
   clashTimer = setTimeout(() => {
-    const hits = findClashes(robot.parts, (p) => view.geometry(p)); clashing = new Set(hits.flatMap(([a, b]) => [a.key, b.key]));
+    const hits = findClashes(robot.parts, (p) => view.geometry(p)); clashing = new Set(hits.flatMap(([a, b]) => [a.of ?? a.key, b.of ?? b.key]));
     const names = [...new Set(hits.map(([a, b]) => `${a.name.split(' · ')[0]} and ${b.name.split(' · ')[0].toLowerCase()}`))], c = $('#clash');
     c.hidden = !names.length;
     c.textContent = names.length ? `${names[0]} run into each other${names.length > 1 ? `, plus ${names.length - 1} more` : ''}. Move them apart or they will print stuck together.` : '';
@@ -121,7 +132,7 @@ $('#view').addEventListener('pointerup', (e) => {
   if (!down || poser?.dragging || tab !== 'pose' || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   if (poser.move.axis || poser.turn.axis) return;
   const r = e.target.getBoundingClientRect(); ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), stage.camera);
-  const hit = ray.intersectObject(view.group)[0]; select(hit ? targetFor(hit.object.userData.info.key, poser.mode) : null);
+  const hit = ray.intersectObject(view.group)[0]; const info = hit?.object.userData.info; select(info ? targetFor(info.of ?? info.key, poser.mode) : null);
 });
 function select(id) { poser.select(id); drawPose(); stage.invalidate(); }
 
@@ -146,28 +157,29 @@ function buildTabs() {
   const tabs = [...document.querySelectorAll('[role=tab]')];
   tabs.forEach((b, i) => {
     b.addEventListener('click', () => show(b.id.slice(4)));
-    b.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + 3) % 3]; n.focus(); n.click(); } });
+    b.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } });
   });
   $('#undo').onclick = () => travel(-1); $('#redo').onclick = () => travel(1);
   document.querySelectorAll('[data-cam]').forEach((b) => { b.onclick = () => stage.look(b.dataset.cam, new Box3().setFromObject(view.group).getCenter(centre)); });
   $('#share').onclick = async (e) => {
-    const url = `${location.origin}${location.pathname}#r=${encode()}`, b = e.currentTarget;
+    const url = `${location.origin}${location.pathname}#z=${encode()}`, b = e.currentTarget;
     try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { history.replaceState(null, '', url); b.textContent = 'Link is in the address bar'; }
     setTimeout(() => { b.textContent = 'Copy link'; }, 2200);
   };
   addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
     if (e.target.matches('input:not([type=range]):not([type=checkbox]):not([type=radio])')) return;
     const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); travel(e.shiftKey ? 1 : -1); } else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); travel(1); } else if (k === 'escape') select(null);
+    if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); travel(e.shiftKey ? 1 : -1); } else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); travel(1); } else if (tab === 'armour' && !e.ctrlKey && !e.metaKey && armourTab.key(k)) e.preventDefault(); else if (k === 'escape' && tab === 'pose') select(null);
   });
 }
 function show(name) {
   tab = name;
   for (const b of document.querySelectorAll('[role=tab]')) { const on = b.id === `tab-${name}`; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; $(`#${b.getAttribute('aria-controls')}`).hidden = !on; }
   if (name !== 'pose') poser.select(null);
-  refresh(); drawPanels();
+  refresh(); drawPanels(); armourTab.mark();
 }
-function drawPanels() { drawBuild(); drawPose(); drawPrint(); }
+function drawPanels() { drawBuild(); armourTab.draw(); drawPose(); drawPrint(); }
 
 function drawBuild() {
   const set = (patch) => {
@@ -181,31 +193,26 @@ function drawBuild() {
   keepFocus($('#build'), [
     block('Left weapon', cards('weaponL', WEAPONS, (i) => i)),
     block('Right weapon', cards('weaponR', WEAPONS, (i) => i)),
-    block('Left shin plate', cards('shinL', SHIN_ARMOUR, (i) => `plate-${i}`, true)),
-    block('Right shin plate', cards('shinR', SHIN_ARMOUR, (i) => `plate-${i}`, true)),
     block('Details', tick('pistons', 'Hip, knee, ankle and toe pistons'), tick('cables', 'Neck cables'), tick('voidGens', 'Void shield generators'), tick('exhaust', 'Exhaust vents')),
-    block('Preview colours', el('p', { class: 'hint' }, 'Only for planning your paint job. They are not part of the download.'),
-      el('div', { class: 'colours' }, [['armour', 'Armour'], ['weapon', 'Weapons'], ['frame', 'Frame'], ['metal', 'Metal']].map(([k, label]) => el('label', {}, label, el('input', { type: 'color', value: state.colours[k], oninput: (e) => { state.colours[k] = e.target.value; view.materials[k].color = new Color(e.target.value); stage.invalidate(); }, onchange: commit }))))),
+    colourBlock(),
+    block('Save your robot', el('p', { class: 'hint' }, 'It is kept in this browser by itself. A file is a backup, and carries any pictures and models you added.'), el('div', { class: 'row' }, btn('Save to a file', saveFile), btn('Open a file', openFile))),
   ]);
 }
+const COLOURS = [['armour', 'Armour'], ['trim', 'Trim'], ['symbol', 'Symbols'], ['detail', 'Rivets'], ['pattern', 'Pattern'], ['weapon', 'Weapons'], ['frame', 'Frame'], ['metal', 'Metal']];
+const colourBlock = () => block('Preview colours', el('p', { class: 'hint' }, 'Only for planning your paint job. They are not part of the download.'),
+  el('div', { class: 'colours' }, COLOURS.map(([k, label]) => el('label', {}, label, el('input', { type: 'color', value: state.colours[k], oninput: (e) => { state.colours[k] = e.target.value; paint(); }, onchange: commit })))));
+function paint() { for (const k of Object.keys(PALETTE)) view.materials[k].color.set(state.colours[k]); stage.invalidate(); }
 
-/** Re-renders a panel without losing keyboard focus or scroll position. */
-function keepFocus(root, kids) {
-  const all = () => [...root.querySelectorAll('button, input, summary')], i = all().indexOf(document.activeElement), top = root.scrollTop;
-  root.replaceChildren(...kids.filter(Boolean)); root.scrollTop = top; if (i >= 0) all()[i]?.focus({ preventScroll: true });
+function saveFile() {
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ doggo: 2, ...pack(), uploads: uploadsIn(artsOf(state.armour)) })], { type: 'application/json' })); el('a', { href: url, download: 'war-doggo.json' }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function openFile() {
+  el('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => {
+    try { const d = JSON.parse(await e.target.files[0].text()); if (d.doggo !== 2) throw new Error(); addUploads(d.uploads); unpack(d); paint(); refresh(); commit(); drawPanels(); say('Robot opened. Undo brings back the one before.'); } catch { say('That is not a robot saved from this page.', true); }
+  } }).click();
 }
 
 let fieldInputs = [];
-function slider(f, oninput, onend) {
-  const id = `f-${f.id.replace('.', '-')}`, show_ = (v) => (Math.abs(v) < 0.05 ? 0 : Math.round(v * 10) / 10);
-  const range = el('input', { type: 'range', class: 'range', id, min: String(f.min), max: String(f.max), step: '0.5' }), num = el('input', { type: 'number', min: String(f.min), max: String(f.max), step: '1', 'aria-label': `${f.label}, ${{ mm: 'millimetres', '°': 'degrees', '%': 'percent' }[f.unit]}` });
-  range.style.setProperty('--zero', `${(((f.home ?? f.reset ?? 0) - f.min) / (f.max - f.min)) * 100}%`);
-  const sync = (v) => { range.value = v; if (document.activeElement !== num) num.value = show_(v); }; sync(f.value);
-  range.addEventListener('input', () => { num.value = show_(+range.value); oninput(+range.value); }); range.addEventListener('change', onend);
-  range.addEventListener('dblclick', () => { const v = f.home ?? f.reset ?? 0; sync(v); oninput(v); onend(); });
-  num.addEventListener('change', () => { if (num.value !== '' && Number.isFinite(+num.value)) { const v = Math.max(f.min, Math.min(f.max, +num.value)); range.value = v; num.value = show_(v); oninput(v); onend(); } num.blur(); });
-  return { node: el('div', { class: 'slider' }, el('label', { for: id }, f.label), range, el('div', { class: 'num' }, num, el('span', {}, f.unit))), sync, id: f.id };
-}
 function syncFields() { if (!poser?.selected || tab !== 'pose') return; const s_ = poser.selected, lists = /^(foot|ankle)/.test(s_) ? [s_, `toes${s_.at(-1)}`] : [s_], v = new Map(lists.flatMap((k) => poser.read(k)).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); const auto = $('#toe-auto'); if (auto) auto.checked = !state.pose[`leg${s_.at(-1)}.toeHold`]; }
 
 function drawPose() {
@@ -259,37 +266,46 @@ function robotSize() { const e = state.explode; if (e) { state.explode = 0; refr
 function download(only) {
   if (busy) return; busy = true;
   drawPrint(); $('#bar').hidden = false;
-  const say = (t, bad) => { const s = $('#status'); if (s) { s.textContent = t; s.classList.toggle('bad', !!bad); } };
-  say('Loading full-detail parts');
-  const w = new Worker(new URL('./export.worker.js', import.meta.url), { type: 'module' });
-  const end = (t, bad) => { busy = false; w.terminate(); drawPrint(); say(t, bad); };
-  w.onmessage = ({ data }) => {
-    if (data.error) return end(`The download failed: ${data.error}. Try again.`, true);
-    if (data.file) {
-      const url = URL.createObjectURL(new Blob([data.file], { type: data.type })); el('a', { href: url, download: data.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-      return end(`Saved ${data.name} (${(data.file.length / 1e6).toFixed(0)} MB).`);
-    }
-    const b = $('#bar'); if (b) b.value = data.progress; say(data.note);
-  };
-  w.onerror = (e) => end(`The download failed: ${e.message || 'the export could not start'}. Try again.`, true);
-  w.postMessage({ build: state.build, pose: state.pose, cuts: state.cuts, scale: state.scale / 100, onBed: state.onBed, only });
+  const say_ = (t, bad) => { const s = $('#status'); if (s) { s.textContent = t; s.classList.toggle('bad', !!bad); } };
+  const bar = (v) => { const b = $('#bar'); if (b) b.value = v; }; let w;
+  const end = (t, bad) => { busy = false; w?.terminate(); drawPrint(); say_(t, bad); }, job = { build: state.build, pose: state.pose, cuts: state.cuts, scale: state.scale / 100, onBed: state.onBed, only };
+  say_('Sculpting the armour');
+  const need = pieces.filter((p) => !only || p.name === only).flatMap((p) => p.parts);
+  forge.print(need, (slot) => designs.of(state.armour, slot), (v) => bar(v * 0.45)).then((made) => {
+    w = new Worker(new URL('./export.worker.js', import.meta.url), { type: 'module' });
+    w.onmessage = ({ data }) => {
+      if (data.error) return end(`The download failed: ${data.error}. Try again.`, true);
+      if (data.file) {
+        const url = URL.createObjectURL(new Blob([data.file], { type: data.type })); el('a', { href: url, download: data.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+        return end(`Saved ${data.name} (${(data.file.length / 1e6).toFixed(0)} MB).`);
+      }
+      bar(0.45 + data.progress * 0.55); say_(data.note);
+    };
+    w.onerror = (e) => end(`The download failed: ${e.message || 'the export could not start'}. Try again.`, true);
+    w.postMessage({ ...job, made });
+  }).catch((e) => end(`The download failed: ${e.message}. Try again.`, true));
 }
 
 // ---------------------------------------------------------------- go
 try {
-  const geometries = await loadPreviews();
-  view = new RobotView(geometries); stage.scene.add(view.group);
+  const base = `${import.meta.env.BASE_URL}panels/`, [geometries, index] = await Promise.all([loadPreviews(), fetch(`${base}index.json?v=${__MODELS__}`).then((r) => { if (!r.ok) throw new Error(`panels ${r.status}`); return r.json(); })]);
+  const panels = new PanelStore(index, async (name) => { const r = await fetch(`${base}${name}?v=${__MODELS__}`); if (!r.ok) throw new Error(`Could not load ${name} (${r.status})`); return r.arrayBuffer(); });
+  designs = new Designs(index); setKit(index, panels);
+  let soon = 0, shown; const allShown = new Promise((ok) => { shown = ok; });
+  forge = new Forge({ index, base: new URL(base, location.href).href, v: __MODELS__, places: (mesh) => { const { anchors } = partInfo(mesh), { min, max } = partInfo(mesh.split('~')[0]); return { anchors, middle: min.map((v, k) => (v + max[k]) / 2) }; }, failed: (t) => { say(t, true); shown(); },
+    changed: () => { if (forge.showing) shown(); if (soon || !robot) return; soon = requestAnimationFrame(() => { soon = 0; refresh(); if (!forge.working) checkClashes(); }); } });
+  view = new RobotView(geometries, forge); stage.scene.add(view.group);
   sole = makeSole(geometries, (p) => assemble(defaultBuild(), p).parts);
   stage.ground.position.z = sole.ground;
   const restored = restore();
   if (!restored) state.pose = makePose('march', state.build);
   poser = new Poser({ ...stage, canvas: $('#view'), get: () => state, set: (pose) => { state.pose = pose; refresh(); }, commit, sole });
   thumbs = makeThumbs(geometries);
-  for (const k of Object.keys(PALETTE)) view.materials[k].color.set(state.colours[k]);
-  refresh(); commit();
+  armourTab = new ArmourTab({ root: $('#armour'), state, designs, panels, forge, stage, view, robot: () => robot, refresh, commit, say, colours: colourBlock, active: () => tab === 'armour' });
+  await loadUploads(artsOf(state.armour)); paint(); refresh(); commit(); await Promise.race([allShown, new Promise((ok) => setTimeout(ok, 12000))]);
   centre = new Box3().setFromObject(view.group).getCenter(new Vector3()); stage.look('home', centre);
   buildTabs(); drawPanels(); makeHandles(); $('#loading').remove();
-  if (import.meta.env.DEV) window.app = { state, poser, stage, view };
+  if (import.meta.env.DEV) window.app = { state, poser, stage, view, forge, designs, armourTab, refresh, show, commit };
 } catch (err) {
   console.error(err);
   $('#loading p').textContent = /WebGL/i.test(err.message) ? 'This page needs WebGL. Turn on hardware acceleration or try another browser.' : `The parts could not be loaded (${err.message}). Reload to try again.`;

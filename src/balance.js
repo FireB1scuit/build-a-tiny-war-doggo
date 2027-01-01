@@ -1,11 +1,12 @@
 // Where the weight of the posed robot falls, and whether that is inside the area its feet stand on.
 import { Vector3 } from 'three';
 
-/** Plastic volume (mm³) and its centre. `massOf(part)` gives { solid, skin } from the model manifest as [volume, x, y, z]. */
+/** Plastic volume (mm³) and its centre. `massOf(part)` gives { solid, skin }, each [volume, x, y, z], or nothing if it is not known yet. */
 export function weigh(parts, massOf, fill = 'solid') {
   const centre = new Vector3(), v = new Vector3(); let volume = 0;
   for (const p of parts) {
-    const [m, x, y, z] = massOf(p.part)[fill], w = p.split ? m / 2 : m; // split pistons appear twice: tube and rod
+    const mass = massOf(p.part); if (!mass) continue;
+    const [m, x, y, z] = mass[fill], w = p.split ? m / 2 : m; // split pistons appear twice: tube and rod
     centre.addScaledVector(v.set(x, y, z).applyMatrix4(p.matrix), w); volume += w;
   }
   return { centre: centre.divideScalar(volume), volume };

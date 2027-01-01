@@ -3,6 +3,7 @@
 // From the neutral pose each joint is swept outwards in 1° steps. A joint stops when any surface point
 // sinks more than TOL mm deeper into a neighbouring part than it sat at rest, or a piston bottoms out or touches
 // anything along its length: a rod that cuts through a part means the joint has gone further than it really can.
+// The armour carries the kit's own decoration here, so the limits hold with it on.
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { writeFileSync } from 'node:fs';
 import { BufferGeometry, BufferAttribute, Vector3, Matrix4, Ray, DoubleSide } from 'three';
@@ -10,16 +11,17 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { assemble, defaultBuild, restPose, WEAPONS } from '../src/rig.js';
 import { readMesh } from './node-meshes.mjs';
 import { pistonClips, TOE_SOLID } from './piston-clip.mjs';
+import { armour } from './node-panels.mjs';
 
 const MAX_STRETCH = 2.2, ROD_TOUCH = 1, TOE_SINK = 0.9; // mm deeper than at rest a toe piston may sit in the drum it passes over
 // Parts that only graze each other may overlap a little deeper: it fuses solid and is hidden.
 // A toe drum has a raised band that turns inside its own bracket, out of sight, so that pair gets a little more.
 const hinge = (x, y) => /^toe/.test(x) && (y === x.replace(/L$/, 'BaseL') || (/^toeRear/.test(x) && /^heel/.test(y)));
 const graze = (x, y) => (hinge(x, y) || hinge(y, x) ? 1.6 : (/^(toe|foot|heel)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot|heel)/.test(y)) || /^weapon/.test(x + y) ? 1 : 0.7);
-const cache = new Map();
+const cache = new Map(), surfaces = isMainThread ? null : await armour((designs, slot) => designs.kit(slot), 'draft');
 function mesh(id) {
   if (!cache.has(id)) {
-    const { positions, indices } = readMesh(id), g = new BufferGeometry();
+    const { positions, indices } = surfaces.get(id) ?? readMesh(id), g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(positions, 3)); g.setIndex(new BufferAttribute(indices, 1));
     const bvh = new MeshBVH(g); g.computeBoundingBox();
     // sample: vertices plus centroids of large faces
@@ -51,7 +53,7 @@ function depths(A, B) {
 }
 function sweep({ id, moving, still, build = {}, cap = 90 }) {
   const b = { ...defaultBuild(), cables: false, ...build }, at = (v) => assemble(b, { ...restPose(), [id]: v });
-  const pick = (a, re) => a.parts.filter((p) => new RegExp(`^(${re})$`).test(p.key));
+  const pick = (a, re) => a.parts.filter((p) => new RegExp(`^(${re})$`).test(p.of ?? p.key));
   const check = (v, base) => {
     const a = at(v), M = pick(a, moving), S = pick(a, still), res = new Map(); let worst = null;
     if (base) for (const p of a.parts) if (p.piston && !p.key.endsWith('R')) { if (p.piston.length < p.piston.min) return { stop: `${p.key} bottoms out` }; if (p.piston.stretch > MAX_STRETCH) return { stop: `${p.key} at full stretch` }; }
@@ -60,7 +62,7 @@ function sweep({ id, moving, still, build = {}, cap = 90 }) {
     for (const m of M) for (const s of S) for (const [x, y] of [[m, s], [s, m]]) {
       const d = depths(x, y); if (!base) { res.set(x.key + '>' + y.key, d); continue; }
       if (!d) continue; const r = base.get(x.key + '>' + y.key);
-      for (let i = 0; i < d.length; i++) { const g = d[i] - (r ? r[i] : 0); if (g > graze(x.key, y.key) && (!worst || g > worst.g)) worst = { g, pair: `${x.key} into ${y.key}` }; }
+      for (let i = 0; i < d.length; i++) { const g = d[i] - (r ? r[i] : 0); if (g > graze(x.of ?? x.key, y.of ?? y.key) && (!worst || g > worst.g)) worst = { g, pair: `${x.key} into ${y.key}` }; }
       if (worst) return { stop: worst.pair };
     }
     return base ? {} : res;
@@ -83,10 +85,8 @@ const jobs = [
   { id: 'legL.splay', within: [-26, 20], moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
   { id: 'legL.twist', within: [-19, 25], moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
   { id: 'legL.knee', moving: low, still: `thighL|hipRingL|groin|${hull}`, cap: 90 },
-  ...['plain', 'eagle'].flatMap((shinL) => [
-    { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|heelL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
-    ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, name: `leg.ankle${k}@${shinL}`, build: { shinL }, moving: 'footL|heelL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
-  ]),
+  { id: 'legL.shin', moving: 'lowerL|plateL|footL|heelL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
+  ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, moving: 'footL|heelL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
   ...['Mid', 'In', 'Out'].flatMap((k) => {
     const rest = `plateL|lowerL|footL|${['Mid', 'In', 'Out'].filter((x) => x !== k).map((x) => `toe${x}(Base|Tip)?L`).join('|')}`;
     return [
