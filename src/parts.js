@@ -4,22 +4,21 @@ import { MeshoptDecoder } from 'meshoptimizer';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 let manifest;
-const loadManifest = async () => {
-  const r = await fetch(`${BASE}manifest.json`);
-  if (!r.ok) throw new Error(`Could not load manifest.json (${r.status})`);
-  return r.json();
-};
+/** fresh: skip the browser's cache. */
+async function get(name, fresh) {
+  const r = await fetch(`${BASE}${name}?v=${__MODELS__}`, fresh ? { cache: 'reload' } : {});
+  if (!r.ok) throw new Error(`Could not load ${name} (${r.status})`);
+  return r;
+}
+const loadManifest = async (fresh) => (await get('manifest.json', fresh)).json();
+const fetchBytes = async (name, fresh) => new Uint8Array(await (await get(name, fresh)).arrayBuffer());
+/** Runs a load; if it fails, for instance on a damaged or outdated cached copy, runs it once more with fresh files. */
+const twice = (load) => load(false).catch(() => load(true));
 /** For contexts that only need print meshes (the export worker). */
-export async function initDecoder() { await MeshoptDecoder.ready; manifest ??= await loadManifest(); }
+export async function initDecoder() { await MeshoptDecoder.ready; manifest ??= await twice(loadManifest); }
 /** Volume and weight centre of a part: { solid, skin }, each [mm³, x, y, z]. */
 export const partMass = (id) => manifest[id].mass;
 const printCache = new Map();
-
-async function fetchBytes(name) {
-  const res = await fetch(BASE + name);
-  if (!res.ok) throw new Error(`Could not load ${name} (${res.status})`);
-  return new Uint8Array(await res.arrayBuffer());
-}
 
 /** Decodes one mesh to { positions: Float32Array (mm, source frame), indices: Uint32Array }. */
 function decode(bytes, d, part) {
@@ -71,18 +70,17 @@ function toGeometry({ positions, indices }, creaseCos = Math.cos(Math.PI / 5)) {
 /** Loads every preview mesh. Returns Map(id → BufferGeometry) in each part's source frame. */
 export async function loadPreviews() {
   await MeshoptDecoder.ready;
-  const [m, bytes] = await Promise.all([
-    loadManifest(),
-    fetchBytes('preview.bin'),
-  ]);
-  manifest = m;
-  return new Map(Object.entries(m).map(([id, part]) => [id, toGeometry(decode(bytes, part.preview, part))]));
+  return twice(async (fresh) => {
+    const [m, bytes] = await Promise.all([loadManifest(fresh), fetchBytes('preview.bin', fresh)]);
+    manifest = m;
+    return new Map(Object.entries(m).map(([id, part]) => [id, toGeometry(decode(bytes, part.preview, part))]));
+  });
 }
 
 /** Full-detail mesh for export. */
 export function loadPrintMesh(id) {
   if (!printCache.has(id)) {
-    const job = fetchBytes(`${id}.bin`).then((b) => decode(b, manifest[id].print, manifest[id]));
+    const job = twice(async (fresh) => decode(await fetchBytes(`${id}.bin`, fresh), manifest[id].print, manifest[id]));
     job.catch(() => printCache.delete(id));
     printCache.set(id, job);
   }
