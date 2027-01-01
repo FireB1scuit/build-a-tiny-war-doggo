@@ -11,7 +11,7 @@ import { readMesh } from './node-meshes.mjs';
 
 const MAX_STRETCH = 2.2;
 // Parts that only graze each other may overlap a little deeper: it fuses solid and is hidden.
-const graze = (x, y) => (/^(toe|foot)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot)/.test(y)) ? 1.6 : /^weapon/.test(x + y) ? 1 : 0.7;
+const graze = (x, y) => (/^(toe|foot|heel)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot|heel)/.test(y)) ? 1.6 : /^weapon/.test(x + y) ? 1 : 0.7;
 const cache = new Map();
 function mesh(id) {
   if (!cache.has(id)) {
@@ -65,7 +65,7 @@ function sweep({ id, moving, still, build = {}, cap = 90 }) {
   }
   return out;
 }
-const hull = 'torso|carapace|arm[LR]|reactor[LR]|head', low = 'midL|lowerL|plateL|footL|toe\\w+L';
+const hull = 'torso|carapace|arm[LR]|reactor[LR]|head', low = 'midL|lowerL|plateL|footL|heelL|toe\\w+L';
 const jobs = [
   { id: 'waist', moving: hull, still: 'groin|thigh[LR]|hipRing[LR]|mid[LR]', cap: 90 },
   ...['yaw', 'pitch', 'roll'].map((k) => ({ id: `head.${k}`, moving: 'head', still: 'torso|carapace|groin|arm[LR]', cap: 45 })),
@@ -74,10 +74,10 @@ const jobs = [
   { id: 'legL.twist', moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
   { id: 'legL.knee', moving: low, still: `thighL|hipRingL|groin|${hull}`, cap: 90 },
   ...['plain', 'eagle'].flatMap((shinL) => [
-    { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
-    ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, name: `leg.ankle${k}@${shinL}`, build: { shinL }, moving: 'footL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
+    { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|heelL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
+    ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, name: `leg.ankle${k}@${shinL}`, build: { shinL }, moving: 'footL|heelL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
   ]),
-  ...['Mid', 'In', 'Out', 'Rear'].map((k) => ({ id: `legL.toe${k}`, moving: `toe${k}L`, still: `plateL|lowerL|${['Mid', 'In', 'Out', 'Rear'].filter((x) => x !== k).map((x) => `toe${x}L`).join('|')}`, cap: 20 })),
+  ...['Mid', 'In', 'Out', 'Rear'].map((k) => ({ id: `legL.toe${k}`, moving: `toe${k}L`, still: `plateL|lowerL|${k === 'Rear' ? 'heelL|' : ''}${['Mid', 'In', 'Out', 'Rear'].filter((x) => x !== k).map((x) => `toe${x}L`).join('|')}`, cap: 20 })),
   ...Object.keys(WEAPONS).flatMap((w) => ['yaw', 'pitch', 'roll'].map((k) => ({ id: `armL.${k}`, name: `weapon.${w}.${k}`, build: { weaponL: w }, moving: 'weaponL\\d*', still: 'armL|torso|carapace|reactorL|groin|thighL|hipRingL', cap: k === 'roll' ? 30 : 60 }))),
 ];
 if (!isMainThread) parentPort.on('message', (i) => parentPort.postMessage({ i, r: sweep(jobs[i]) }));

@@ -122,3 +122,11 @@ test('ready-made poses put both soles flat where they should be, for every weapo
     for (const [k, v] of Object.entries(mirrorPose(mirrorPose(p, build), build))) assert.ok(Math.abs(v - p[k]) < 40, k);
   }
 });
+
+test('the rear toe bracket is on the foot, and left out only when toes print separately', () => {
+  const robot = assemble(defaultBuild(), makePose('stand', defaultBuild()));
+  const keys = (cuts) => splitPieces(robot, cuts).flatMap((p) => p.parts.map((q) => q.key));
+  assert.ok(keys([]).includes('heelL') && keys([]).includes('heelR'));
+  assert.equal(keys([]).length, robot.parts.length);
+  assert.deepEqual(robot.parts.map((p) => p.key).filter((k) => !keys(['toes']).includes(k)), ['heelL', 'heelR']);
+});

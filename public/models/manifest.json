@@ -951,6 +951,40 @@
    "indices": 7086
   }
  },
+ "rear-toe-bracket": {
+  "source": "Foot x2.stl",
+  "sourceTriangles": 84,
+  "centre": [
+   557.6502075195312,
+   634.7818603515625,
+   -27.70665740966797
+  ],
+  "scale": 0.0002637362499809259,
+  "min": [
+   549.0083618164062,
+   631.46435546875,
+   -34.75193786621094
+  ],
+  "max": [
+   566.2920532226562,
+   638.099365234375,
+   -20.661376953125
+  ],
+  "print": {
+   "offset": 0,
+   "vbytes": 155,
+   "ibytes": 62,
+   "vertices": 24,
+   "indices": 132
+  },
+  "preview": {
+   "offset": 595272,
+   "vbytes": 155,
+   "ibytes": 62,
+   "vertices": 24,
+   "indices": 132
+  }
+ },
  "side-toe": {
   "source": "Side Toe x4.stl",
   "sourceTriangles": 375754,
@@ -978,7 +1012,7 @@
    "indices": 204219
   },
   "preview": {
-   "offset": 595272,
+   "offset": 595489,
    "vbytes": 20159,
    "ibytes": 8296,
    "vertices": 4450,
@@ -1012,7 +1046,7 @@
    "indices": 120537
   },
   "preview": {
-   "offset": 623727,
+   "offset": 623944,
    "vbytes": 11295,
    "ibytes": 6231,
    "vertices": 2562,
@@ -1046,7 +1080,7 @@
    "indices": 135507
   },
   "preview": {
-   "offset": 641253,
+   "offset": 641470,
    "vbytes": 15090,
    "ibytes": 7728,
    "vertices": 3337,
@@ -1080,7 +1114,7 @@
    "indices": 201630
   },
   "preview": {
-   "offset": 664071,
+   "offset": 664288,
    "vbytes": 18036,
    "ibytes": 7724,
    "vertices": 3967,
@@ -1114,7 +1148,7 @@
    "indices": 2934
   },
   "preview": {
-   "offset": 689831,
+   "offset": 690048,
    "vbytes": 591,
    "ibytes": 254,
    "vertices": 105,
@@ -1148,7 +1182,7 @@
    "indices": 202662
   },
   "preview": {
-   "offset": 690676,
+   "offset": 690893,
    "vbytes": 18212,
    "ibytes": 7879,
    "vertices": 3996,
@@ -1182,7 +1216,7 @@
    "indices": 38490
   },
   "preview": {
-   "offset": 716767,
+   "offset": 716984,
    "vbytes": 13514,
    "ibytes": 7424,
    "vertices": 3115,
@@ -1216,7 +1250,7 @@
    "indices": 15846
   },
   "preview": {
-   "offset": 737705,
+   "offset": 737922,
    "vbytes": 3999,
    "ibytes": 1667,
    "vertices": 697,
@@ -1250,7 +1284,7 @@
    "indices": 95208
   },
   "preview": {
-   "offset": 743371,
+   "offset": 743588,
    "vbytes": 24005,
    "ibytes": 14977,
    "vertices": 5745,
@@ -1284,7 +1318,7 @@
    "indices": 119610
   },
   "preview": {
-   "offset": 782353,
+   "offset": 782570,
    "vbytes": 25029,
    "ibytes": 13915,
    "vertices": 5888,

@@ -77,13 +77,15 @@ function refresh() {
   if (printing) {
     pieces = splitPieces(robot, state.cuts);
     const whole = new Box3().setFromObject(view.group).getCenter(new Vector3()), box = new Box3();
+    const printed = new Set(pieces.flatMap((p) => p.parts.map((q) => q.key)));
+    for (const [k, m] of view.meshes) m.visible = printed.has(k);
     pieces.forEach((p, i) => {
       const ms = p.parts.map((q) => view.meshes.get(q.key)); box.makeEmpty();
       for (const m of ms) { m.updateMatrixWorld(true); box.expandByObject(m); }
       const d = box.getCenter(new Vector3()).sub(whole).multiplyScalar(state.explode / 160); if (p.keys.has('groin')) d.set(0, 0, 0);
       for (const m of ms) { m.material = pieceMaterials[i % pieceMaterials.length]; m.matrix.elements[12] += d.x; m.matrix.elements[13] += d.y; m.matrix.elements[14] += d.z; m.matrixWorldNeedsUpdate = true; }
     });
-  } else for (const [k, m] of view.meshes) m.material = clashing.has(k) ? clashMaterial : view.materials[m.userData.info.mat];
+  } else for (const [k, m] of view.meshes) { m.visible = true; m.material = clashing.has(k) ? clashMaterial : view.materials[m.userData.info.mat]; }
   if (poser && !poser.dragging) poser.place();
   syncFields(); stage.invalidate();
 }

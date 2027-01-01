@@ -11,9 +11,12 @@ import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
 const PRINT_ERROR = 0.012;
 const PREVIEW_ERROR = 0.12;
 
-// Not used by the app: the one-piece foot (the posable foot is built from its separate toes) and the
-// Mega Bolter whose socket is too wide for the arm ball (the "Fixed" version replaces it).
-const SKIP = new Set(['foot', 'mega-bolter']);
+// Only one shell of the one-piece foot is used: the bracket that holds the rear toe, which the loose foot
+// parts lack. [id, min corner, max corner] of the box the shell must fit in.
+const EXTRACT = { foot: ['rear-toe-bracket', [548.9, 631, -35], [566.4, 639, -20]] };
+
+// Not used by the app: the Mega Bolter whose socket is too wide for the arm ball (the "Fixed" version replaces it).
+const SKIP = new Set(['mega-bolter']);
 
 export const slug = (f) => basename(f, '.stl').replace(/ x\d+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
@@ -43,6 +46,23 @@ function weld(pos) {
   return { verts: new Float32Array(verts), idx: new Uint32Array(out) };
 }
 
+/** Keeps the connected shells that lie inside a box. */
+function shellsIn({ verts, idx }, lo, hi) {
+  const root = Uint32Array.from({ length: verts.length / 3 }, (_, i) => i);
+  const find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (let i = 0; i < idx.length; i += 3) { root[find(idx[i])] = find(idx[i + 1]); root[find(idx[i + 1])] = find(idx[i + 2]); }
+  const out = new Set();
+  for (let v = 0; v < root.length; v++) for (let k = 0; k < 3; k++) if (verts[v * 3 + k] < lo[k] || verts[v * 3 + k] > hi[k]) out.add(find(v));
+  const map = new Map(), kept = [], faces = [];
+  for (const v of idx) {
+    if (out.has(find(v))) continue;
+    if (!map.has(v)) { map.set(v, kept.length / 3); kept.push(...verts.subarray(v * 3, v * 3 + 3)); }
+    faces.push(map.get(v));
+  }
+  if (!faces.length) throw new Error('no shell inside the box');
+  return { verts: new Float32Array(kept), idx: new Uint32Array(faces) };
+}
+
 function encode(verts, indices, centre, scale) {
   const idx = new Uint32Array(indices);
   const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true);
@@ -58,13 +78,14 @@ function encode(verts, indices, centre, scale) {
 
 async function convert(file) {
   await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready]);
-  const { verts, idx } = weld(readStl(file));
+  const only = EXTRACT[slug(file)], whole = weld(readStl(file));
+  const { verts, idx } = only ? shellsIn(whole, only[1], only[2]) : whole;
   const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
   for (let i = 0; i < verts.length; i++) { min[i % 3] = Math.min(min[i % 3], verts[i]); max[i % 3] = Math.max(max[i % 3], verts[i]); }
   const centre = min.map((m, k) => (m + max[k]) / 2);
   const scale = Math.max(...min.map((m, k) => max[k] - m)) / 2 / 32767;
   const lod = (error) => encode(verts, MeshoptSimplifier.simplify(idx, verts, 3, 0, error, ['ErrorAbsolute'])[0], centre, scale);
-  return { id: slug(file), source: basename(file), sourceTriangles: idx.length / 3, centre, scale, min, max, print: lod(PRINT_ERROR), preview: lod(PREVIEW_ERROR) };
+  return { id: only ? only[0] : slug(file), source: basename(file), sourceTriangles: idx.length / 3, centre, scale, min, max, print: lod(PRINT_ERROR), preview: lod(PREVIEW_ERROR) };
 }
 
 if (!isMainThread) {

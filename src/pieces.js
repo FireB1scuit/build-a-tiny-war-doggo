@@ -45,7 +45,8 @@ export function splitPieces({ parts, joins }, cutIds) {
   const groups = new Map();
   for (const p of parts) { const r = find(p.key); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(p); }
   const used = new Map();
-  return [...groups.values()].map((g) => {
+  // a rear toe bracket on its own overlaps both foot and toe: the loose kit parts glue together without it
+  return [...groups.values()].filter((g) => !(g.length === 1 && /^heel[LR]$/.test(g[0].key))).map((g) => {
     const has = (k) => g.some((p) => p.key === k), base = name(g, has), n = (used.get(base) ?? 0) + 1;
     used.set(base, n);
     return { name: base, index: n, parts: g, keys: new Set(g.map((p) => p.key)) };

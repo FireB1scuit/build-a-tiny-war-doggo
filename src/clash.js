@@ -5,7 +5,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 
 const GROUPS = {
   weapon: /^weapon([LR])/, hull: /^(torso|carapace|reactor[LR])$/, head: /^head$/, pelvis: /^groin$/,
-  leg: /^(thigh|mid|lower|plate|foot|toe\w+?)([LR])$/,
+  leg: /^(thigh|mid|lower|plate|foot|heel|toe\w+?)([LR])$/,
 };
 const sideOf = (k) => (/^weapon([LR])/.exec(k) ?? /([LR])$/.exec(k))?.[1];
 const kind = (k) => Object.keys(GROUPS).find((g) => GROUPS[g].test(k));

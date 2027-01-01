@@ -150,7 +150,7 @@ const TOES = {
   toeMid: { part: 'middle-toe', hinge: footP(557.73, 592.6, -27), dir: 0, m: mul(T(115.166, 647.069, -551.292), Y2Z) },
   toeIn: { part: 'side-toe', hinge: footP(537.9, 598.4, -27), dir: -30, m: mul(T(537.9, 596.9, -551.24 - 24), rot('Z', -30), Y2Z, at(438.45, 0, 60.1)) },
   toeOut: { part: 'side-toe', hinge: footP(577.5, 598.4, -27), dir: 30, m: mul(T(577.55, 597.05, -551.24 - 24), rot('Z', 30), Y2Z, at(438.45, 0, 60.1)) },
-  toeRear: { part: 'rear-toe', hinge: footP(557.73, 634.3, -27), dir: 180, m: mul(T(149.373, 741.774, -622.391), Y2Z) },
+  toeRear: { part: 'rear-toe', hinge: footP(557.73, 638.95, -29.25), dir: 180, m: mul(T(149.373, 741.774, -622.391), Y2Z) },
 };
 
 // shin plates: the clip on the plate's back seats on the rail on the front of the shin
@@ -318,7 +318,8 @@ const LEG_PINS = [
   { cut: 'knee', node: 'knee', a: V(0, 0, 0), b: V(0, 0.5, -14), r: 4 },
   { cut: 'shin', node: 'shin', a: V(0.5, 0, 0), b: V(0.5, 3, -14), r: 4 },
   { cut: 'ankle', node: 'ankle', a: V(0, 0, -1), b: V(0, 0, -15.4), r: 6 },
-  ...Object.keys(TOES).map((k) => ({ cut: 'toes', node: k, a: V(0, 3.5, 0), b: V(0, -3.5, 0), r: 3.5 })),
+  ...['toeMid', 'toeIn', 'toeOut'].map((k) => ({ cut: 'toes', node: k, a: V(0, 3.5, 0), b: V(0, -3.5, 0), r: 3.5 })),
+  { cut: 'toes', node: 'toeRear', a: V(0, 8.15, 2.25), b: V(0, 1.15, 2.25), r: 3.5 }, // through the bracket into the foot block
 ];
 
 const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
@@ -403,6 +404,9 @@ export function assemble(build, pose) {
     join(`plate${s}`, `lower${s}`, `plate${s}`);
     add(`plate${s}`, plate.part, `${side} shin armour`, `shin${s}`, mul(B, c.shin, plate.P(s === 'R')), { mat: 'armour' });
     legAdd('foot', 'foot-middle', 'foot', 'ankle', FOOT_BLOCK, 'frame');
+    // the bracket is part of the foot; with loose toes it is left out, as in the kit (see splitPieces)
+    legAdd('heel', 'rear-toe-bracket', 'rear toe bracket', 'ankle', at(...SOLE), 'armour');
+    join(`heel${s}`, `foot${s}`, `toes${s}`);
     for (const [k, t] of Object.entries(TOES)) {
       const P = mul(rot('Z', -t.dir), T(...t.hinge.clone().negate()), at(...SOLE), t.m);
       legAdd(k, t.part, { toeMid: 'middle toe', toeIn: 'inner toe', toeOut: 'outer toe', toeRear: 'rear toe' }[k], k, P, 'armour');
