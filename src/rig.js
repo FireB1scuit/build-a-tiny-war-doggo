@@ -162,7 +162,7 @@ const PLATE = {
 };
 
 // Ring that joins ball peg and thigh. Turned round so its three piston balls line up with the groin's.
-// The ring turns freely on its peg: the thigh swings 12° forward, then takes the ring along for up to 20°
+// The ring turns freely on its peg: the thigh swings 12Â° forward, then takes the ring along for up to 20Â°
 // (further and the hip pistons would cross the pelvis).
 const ringTurn = (pose, s) => rot('X', Math.max(-20, Math.min(0, pose[`leg${s}.hip`] + 12)));
 const RING = mul(T(17.58, 0, 0), new Matrix4().makeRotationZ(Math.PI), at(578.4, 599.898, 133.409));

@@ -183,7 +183,7 @@ function keepFocus(root, kids) {
 let fieldInputs = [];
 function slider(f, oninput, onend) {
   const id = `f-${f.id.replace('.', '-')}`, show_ = (v) => (Math.abs(v) < 0.05 ? 0 : Math.round(v * 10) / 10);
-  const range = el('input', { type: 'range', class: 'range', id, min: String(f.min), max: String(f.max), step: '0.5' }), num = el('input', { type: 'number', min: String(f.min), max: String(f.max), step: '1', 'aria-label': `${f.label}, ${f.unit === 'mm' ? 'millimetres' : 'degrees'}` });
+  const range = el('input', { type: 'range', class: 'range', id, min: String(f.min), max: String(f.max), step: '0.5' }), num = el('input', { type: 'number', min: String(f.min), max: String(f.max), step: '1', 'aria-label': `${f.label}, ${{ mm: 'millimetres', '°': 'degrees', '%': 'percent' }[f.unit]}` });
   range.style.setProperty('--zero', `${((0 - f.min) / (f.max - f.min)) * 100}%`);
   const sync = (v) => { range.value = v; if (document.activeElement !== num) num.value = show_(v); }; sync(f.value);
   range.addEventListener('input', () => { num.value = show_(+range.value); oninput(+range.value); }); range.addEventListener('change', onend);
