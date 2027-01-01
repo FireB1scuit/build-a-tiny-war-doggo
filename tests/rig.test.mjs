@@ -5,6 +5,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix } from '../src/rig.js';
 import { splitPieces, PRINT_PRESETS, CUTS } from '../src/pieces.js';
 import { findClashes } from '../src/clash.js';
+import { weigh, balance } from '../src/balance.js';
 import { pieceToStl, pinsFor } from '../src/stl.js';
 import { POSES, makePose, mirrorPose } from '../src/poses.js';
 import { readMesh, manifest } from '../tools/node-meshes.mjs';
@@ -129,4 +130,27 @@ test('the rear toe bracket is on the foot, and left out only when toes print sep
   assert.ok(keys([]).includes('heelL') && keys([]).includes('heelR'));
   assert.equal(keys([]).length, robot.parts.length);
   assert.deepEqual(robot.parts.map((p) => p.key).filter((k) => !keys(['toes']).includes(k)), ['heelL', 'heelR']);
+});
+
+test('front toes bend at two joints and the rear toe at one, with their pistons following', () => {
+  const build = defaultBuild(), at = (pose, key) => assemble(build, pose).parts.find((p) => p.key === key), moved = (pose, key) => !at(pose, key).matrix.equals(at(restPose(), key).matrix);
+  for (const k of ['toeIn', 'toeMid', 'toeOut']) for (const s of ['L', 'R']) {
+    const root = { ...restPose(), [`leg${s}.${k}`]: 15 }, tip = { ...restPose(), [`leg${s}.${k}Tip`]: 15 };
+    assert.ok(!moved(root, `${k}Base${s}`) && moved(root, k + s) && moved(root, `${k}Tip${s}`) && moved(root, `${k}Struts${s}`));
+    assert.ok(!moved(tip, k + s) && moved(tip, `${k}Tip${s}`) && moved(tip, `${k}Piston${s}`));
+  }
+  assert.ok(moved({ ...restPose(), 'legL.toeRear': 10 }, 'toeRearL'));
+  for (const j of JOINTS.filter((x) => /toe/.test(x.id))) for (const v of [jointRange(j.id, build).min, jointRange(j.id, build).max]) {
+    for (const p of assemble(build, { ...restPose(), [j.id]: v }).parts) if (p.piston && /^toe/.test(p.key)) assert.ok(p.piston.length >= p.piston.min - 1e-6, `${j.id} ${v}: ${p.key} bottoms out`);
+  }
+});
+
+test('balance check knows what stands and what falls', () => {
+  const square = [[-10, -10], [10, -10], [10, 10], [-10, 10], [0, 0]];
+  const mid = balance(new Vector3(0, 0, 100), square, 0), front = balance(new Vector3(0, -14, 100), square, 0);
+  assert.equal(mid.area.length, 4); assert.ok(Math.abs(mid.margin - 10) < 1e-9 && mid.verdict === 'stands');
+  assert.ok(Math.abs(front.margin + 4) < 1e-9 && front.verdict === 'falls' && front.towards === 'forwards');
+  assert.equal(balance(new Vector3(12, 0, 100), square, 0).towards, 'to its left');
+  const build = defaultBuild(), { centre, volume } = weigh(assemble(build, restPose()).parts, (id) => manifest[id].mass);
+  assert.ok(Math.abs(centre.x) < 10 && centre.z > 0 && volume > 1e6 && volume < 2.5e6, `${centre.toArray()} ${volume}`);
 });

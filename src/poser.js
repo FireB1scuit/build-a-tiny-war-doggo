@@ -25,10 +25,12 @@ for (const s of ['L', 'R']) {
     [`knee${s}`]: { label: `${w} upper knee`, joint: true, joints: [q + 'knee'] },
     [`shin${s}`]: { label: `${w} lower knee`, joint: true, joints: [q + 'shin'] },
     [`ankle${s}`]: { label: `${w} ankle`, joint: true, joints: [q + 'anklePitch', q + 'ankleRoll', q + 'ankleYaw'] },
-    [`toeMid${s}`]: { label: `${w} middle toe`, toe: s, joints: [q + 'toeMid'] },
-    [`toeIn${s}`]: { label: `${w} inner toe`, toe: s, joints: [q + 'toeIn'] },
-    [`toeOut${s}`]: { label: `${w} outer toe`, toe: s, joints: [q + 'toeOut'] },
+    ...Object.fromEntries([['toeIn', 'inner'], ['toeMid', 'middle'], ['toeOut', 'outer']].flatMap(([k, n]) => [
+      [k + s, { label: `${w} ${n} toe`, toe: s, joints: [q + k] }], [`${k}Tip${s}`, { label: `${w} ${n} toe tip`, toe: s, joints: [`${q}${k}Tip`] }],
+    ])),
     [`toeRear${s}`]: { label: `${w} rear toe`, toe: s, joints: [q + 'toeRear'] },
+    // all toes of a foot together: a list of sliders, without a handle of its own
+    [`toes${s}`]: { label: `${w} toes`, list: true, joints: JOINTS.filter((j) => j.id.startsWith(`${q}toe`)).map((j) => j.id) },
   });
 }
 
@@ -42,7 +44,8 @@ export function targetFor(key, mode) {
   if (/^(hip|thigh[LR])/.test(key)) return `hip${m}`;
   if (/^(mid|thighPiston)/.test(key)) return `knee${m}`;
   if (/^(lower|plate|kneePiston)/.test(key)) return `shin${m}`;
-  if (/^toe/.test(key)) return key;
+  const toe = /^(toe(?:In|Mid|Out|Rear)(?:Tip)?)(?:Struts|Piston)?[LR]$/.exec(key);
+  if (toe) return toe[1] + m;
   return `ankle${m}`;
 }
 
@@ -217,20 +220,26 @@ export function makeSole(geometries, assembleRest) {
   for (let i = 0; i < 160; i++) { const z = -1 + (i / 160) * 1.1, r = Math.sqrt(Math.max(0, 1 - z * z)), a = i * 2.39996; dirs.push(new Vector3(r * Math.cos(a), r * Math.sin(a), z)); }
   for (const s of ['L', 'R']) {
     const inv = footMatrix(rest, s).invert(); points[s] = [];
-    for (const p of parts.filter((q) => new RegExp(`^(foot|toe\\w+)${s}$`).test(q.key))) {
+    for (const p of parts.filter((q) => new RegExp(`^(foot|toe\\w+)${s}$`).test(q.key) && !q.deform)) {
       const a = geometries.get(p.part).attributes.position.array, M = inv.clone().multiply(p.matrix), best = dirs.map(() => [-Infinity, null]);
       for (let i = 0; i < a.length; i += 3) { v.set(a[i], a[i + 1], a[i + 2]).applyMatrix4(M); dirs.forEach((d, k) => { const t = d.dot(v); if (t > best[k][0]) best[k] = [t, v.toArray()]; }); }
-      const node = p.key.startsWith('toe') ? p.key : null;
+      const node = p.node === `ankle${s}` ? null : p.node;
       points[s].push({ node, pts: [...new Set(best.map((b) => b[1].join()))].map((t) => new Vector3(...t.split(',').map(Number))), rest: node && inv.clone().multiply(nodeMatrices(rest)[node]) });
     }
   }
+  const groups = (pose, s, foot) => {
+    const N = nodeMatrices(pose), inv = footMatrix(pose, s).invert();
+    return points[s].map((g) => { const M = foot.clone(); if (g.node) M.multiply(inv).multiply(N[g.node]).multiply(g.rest.clone().invert()); return [M, g.pts]; });
+  };
   const lowest = (pose, s, foot = footMatrix(pose, s)) => {
-    let low = Infinity; const N = nodeMatrices(pose), inv = footMatrix(pose, s).invert();
-    for (const g of points[s]) {
-      const M = foot.clone(); if (g.node) M.multiply(inv).multiply(N[g.node]).multiply(g.rest.clone().invert());
-      const e = M.elements; for (const q of g.pts) low = Math.min(low, e[2] * q.x + e[6] * q.y + e[10] * q.z + e[14]);
-    }
+    let low = Infinity;
+    for (const [{ elements: e }, pts] of groups(pose, s, foot)) for (const q of pts) low = Math.min(low, e[2] * q.x + e[6] * q.y + e[10] * q.z + e[14]);
     return low;
   };
-  return { lowest, ground: Math.min(lowest(rest, 'L'), lowest(rest, 'R')) };
+  /** Outermost points of both feet in the world, for the balance check. */
+  const feet = (pose) => Object.fromEntries(['L', 'R'].map((s) => {
+    const all = groups(pose, s, footMatrix(pose, s)).flatMap(([M, pts]) => pts.map((q) => v.copy(q).applyMatrix4(M).toArray()));
+    return [s, { low: Math.min(...all.map((p) => p[2])), points: all }];
+  }));
+  return { lowest, feet, ground: Math.min(lowest(rest, 'L'), lowest(rest, 'R')) };
 }

@@ -35,9 +35,10 @@ const legJoints = (s, name) => [
   J(`leg${s}.anklePitch`, 'Ankle pitch', `ankle${s}`, 'X', { group: name }),
   J(`leg${s}.ankleRoll`, 'Ankle roll', `ankle${s}`, 'Y', { group: name }),
   J(`leg${s}.ankleYaw`, 'Ankle turn', `ankle${s}`, 'Z', { group: name }),
-  J(`leg${s}.toeMid`, 'Middle toe', `toeMid${s}`, 'X', { group: name }),
-  J(`leg${s}.toeIn`, 'Inner toe', `toeIn${s}`, 'X', { group: name }),
-  J(`leg${s}.toeOut`, 'Outer toe', `toeOut${s}`, 'X', { group: name }),
+  ...[['toeIn', 'Inner toe'], ['toeMid', 'Middle toe'], ['toeOut', 'Outer toe']].flatMap(([k, label]) => [
+    J(`leg${s}.${k}`, label, `${k}${s}`, 'X', { group: name }),
+    J(`leg${s}.${k}Tip`, `${label} tip`, `${k}Tip${s}`, 'X', { group: name }),
+  ]),
   J(`leg${s}.toeRear`, 'Rear toe', `toeRear${s}`, 'X', { group: name }),
 ];
 export const JOINTS = [
@@ -145,13 +146,48 @@ const SOLE = V(557.732, 610.48, -17.335);           // ankle socket in the full-
 const Y2Z = new Matrix4().set(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
 const footP = (x, y, z) => V(x, y, z).sub(SOLE);
 const FOOT_BLOCK = mul(at(...SOLE), T(197.172, 631.98, -614.645), Y2Z);
-// toe placements recovered by registering the loose toes against the one-piece foot
-const TOES = {
-  toeMid: { part: 'middle-toe', hinge: footP(557.73, 592.6, -27), dir: 0, m: mul(T(115.166, 647.069, -551.292), Y2Z) },
-  toeIn: { part: 'side-toe', hinge: footP(537.9, 598.4, -27), dir: -30, m: mul(T(537.9, 596.9, -551.24 - 24), rot('Z', -30), Y2Z, at(438.45, 0, 60.1)) },
-  toeOut: { part: 'side-toe', hinge: footP(577.5, 598.4, -27), dir: 30, m: mul(T(577.55, 597.05, -551.24 - 24), rot('Z', 30), Y2Z, at(438.45, 0, 60.1)) },
-  toeRear: { part: 'rear-toe', hinge: footP(557.73, 638.95, -29.25), dir: 180, m: mul(T(149.373, 741.774, -622.391), Y2Z) },
+// Toe placements recovered by registering the loose toes against the one-piece foot. Front toes hinge at the two
+// round drums (axle, tipAxle in the source frame); their bracket, `seat`, is fixed to the foot block.
+// pistons: a and b are the two ends, step is where the thin rod leaves the tube, short the closest the ends can get.
+const FRONT = {
+  middle: { part: 'middle-toe', axle: V(442.562, 525.656, 65.265), tipAxle: V(442.559, 521.603, 84.389),
+    struts: { a: V(442.562, 531.264, 58.322), b: V(442.562, 529.21, 68.58), step: 6.5, short: 8.6 }, piston: { a: V(442.561, 529.757, 69.568), b: V(442.563, 527.099, 89.512), step: 12.4, short: 15 } },
+  side: { part: 'side-toe', axle: V(438.554, 549.078, 70.586), tipAxle: V(438.509, 545.026, 86.768),
+    struts: { a: V(438.562, 554.687, 63.643), b: V(438.562, 552.63, 73.9), step: 6.5, short: 8.6 }, piston: { a: V(438.555, 553.271, 74.844), b: V(438.555, 550.302, 92.593), step: 12.4, short: 15 } },
 };
+const TOES = {
+  toeMid: { label: 'middle toe', ...FRONT.middle, seat: footP(557.73, 592.6, -27), dir: 0, m: mul(T(115.166, 647.069, -551.292), Y2Z) },
+  toeIn: { label: 'inner toe', ...FRONT.side, seat: footP(537.9, 598.4, -27), dir: -30, m: mul(T(537.9, 596.9, -551.24 - 24), rot('Z', -30), Y2Z, at(438.45, 0, 60.1)) },
+  toeOut: { label: 'outer toe', ...FRONT.side, seat: footP(577.5, 598.4, -27), dir: 30, m: mul(T(577.55, 597.05, -551.24 - 24), rot('Z', 30), Y2Z, at(438.45, 0, 60.1)) },
+  toeRear: { label: 'rear toe', part: 'rear-toe', seat: footP(557.73, 634.3, -27), axle: V(408.36, 593.12, 102.824), dir: 180, m: mul(T(149.373, 741.774, -622.391), Y2Z) },
+};
+
+for (const t of Object.values(TOES)) {
+  t.place = mul(at(...SOLE), t.m); // source frame → ankle
+  const turn = rot('Z', -t.dir), hinge = (v) => v.clone().applyMatrix4(t.place);
+  t.hinge = hinge(t.axle);
+  if (t.tipAxle) t.tip = hinge(t.tipAxle).sub(t.hinge).applyMatrix4(turn);
+}
+/** Adds the toe joints to a leg's node matrices. */
+function toeNodes(c, pose, q) {
+  for (const [k, t] of Object.entries(TOES)) {
+    c[k] = mul(c.ankle, T(...t.hinge), rot('Z', t.dir), joint3(pose, q + k));
+    if (t.tip) c[`${k}Tip`] = mul(c[k], T(...t.tip), joint3(pose, `${q}${k}Tip`));
+  }
+}
+/** Toe piston between two moving ends: the tube keeps its length and only the thin rod slides. mA, mB: source frame → world of each end. */
+function toePiston({ a, b, step, short }, mA, mB) {
+  const axis = b.clone().sub(a), rest = axis.length(); axis.divideScalar(rest);
+  const A = a.clone().applyMatrix4(mA), now = b.clone().applyMatrix4(mB).sub(A), length = now.length(), k = (length - step) / (rest - step);
+  const aim = new Matrix4().makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(axis.clone().transformDirection(mA), now.divideScalar(length)));
+  const on = (u) => A.clone().addScaledVector(now, u);
+  return {
+    pins: [[on(0), on(5), 2], [on(length - 4.5), on(length), 1.8]], // into the socket at each end
+    M: mul(T(...A), aim, new Matrix4().extractRotation(mA), at(...a)),
+    piston: { length, min: short, stretch: k },
+    deform: (v) => { const u = (v.x - a.x) * axis.x + (v.y - a.y) * axis.y + (v.z - a.z) * axis.z; if (u > step) v.addScaledVector(axis, (u - step) * (k - 1)); },
+  };
+}
 
 // shin plates: the clip on the plate's back seats on the rail on the front of the shin
 const RAIL = (() => {
@@ -292,9 +328,7 @@ export function nodeMatrices(pose) {
   for (const s of SIDES) {
     N[`weapon${s}`] = mul(N.torso, T(...ARM_BALL[s].clone().sub(TORSO)), joint3(pose, `arm${s}.pitch`, `arm${s}.roll`, `arm${s}.yaw`));
     const c = legChain(pose, s);
-    for (const [k, t] of Object.entries(TOES)) {
-      c[k] = mul(c.ankle, T(...t.hinge), rot('Z', t.dir), joint3(pose, `leg${s}.${k}`));
-    }
+    toeNodes(c, pose, `leg${s}.`);
     for (const [k, m] of Object.entries(c)) N[k + s] = mul(N.body, s === 'L' ? m : conj(m));
   }
   return N;
@@ -318,8 +352,7 @@ const LEG_PINS = [
   { cut: 'knee', node: 'knee', a: V(0, 0, 0), b: V(0, 0.5, -14), r: 4 },
   { cut: 'shin', node: 'shin', a: V(0.5, 0, 0), b: V(0.5, 3, -14), r: 4 },
   { cut: 'ankle', node: 'ankle', a: V(0, 0, -1), b: V(0, 0, -15.4), r: 6 },
-  ...['toeMid', 'toeIn', 'toeOut'].map((k) => ({ cut: 'toes', node: k, a: V(0, 3.5, 0), b: V(0, -3.5, 0), r: 3.5 })),
-  { cut: 'toes', node: 'toeRear', a: V(0, 8.15, 2.25), b: V(0, 1.15, 2.25), r: 3.5 }, // through the bracket into the foot block
+  ...Object.entries(TOES).map(([k, t]) => { const off = V(0, 3.5, 0).applyMatrix4(rot('Z', t.dir)); return { cut: 'toes', node: 'ankle', toe: t.tip ? `${k}Base` : k, a: t.seat.clone().add(off), b: t.seat.clone().sub(off), r: 3.5 }; }),
 ];
 
 const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
@@ -387,7 +420,7 @@ export function assemble(build, pose) {
 
     // ---- leg, described left-handed
     const c = legChain(pose, s), S = s === 'L' ? new Matrix4() : MIRROR, q = `leg${s}.`;
-    for (const [k, t] of Object.entries(TOES)) c[k] = mul(c.ankle, T(...t.hinge), rot('Z', t.dir), joint3(pose, q + k));
+    toeNodes(c, pose, q);
     const B = mul(N.body, S);
     const legAdd = (key, left, name, node, P, mat, right) => {
       const own = s === 'R' && right;
@@ -408,11 +441,23 @@ export function assemble(build, pose) {
     legAdd('heel', 'rear-toe-bracket', 'rear toe bracket', 'ankle', at(...SOLE), 'armour');
     join(`heel${s}`, `foot${s}`, `toes${s}`);
     for (const [k, t] of Object.entries(TOES)) {
-      const P = mul(rot('Z', -t.dir), T(...t.hinge.clone().negate()), at(...SOLE), t.m);
-      legAdd(k, t.part, { toeMid: 'middle toe', toeIn: 'inner toe', toeOut: 'outer toe', toeRear: 'rear toe' }[k], k, P, 'armour');
+      const P = mul(rot('Z', -t.dir), T(...t.hinge.clone().negate()), t.place);
+      if (!t.tip) { legAdd(k, t.part, t.label, k, P, 'armour'); continue; }
+      const tipP = mul(T(...t.tip.clone().negate()), P), base = k + 'Base', tip = k + 'Tip';
+      legAdd(base, `${t.part}-base`, t.label, 'ankle', t.place, 'armour');
+      legAdd(k, `${t.part}-mid`, t.label, k, P, 'armour');
+      legAdd(tip, `${t.part}-tip`, t.label, tip, tipP, 'armour');
+      join(base + s, k + s); join(k + s, tip + s);
+      if (!build.pistons) continue;
+      const wMid = mul(c[k], P);
+      for (const [name, ends, mA, mB] of [['struts', [base, k], mul(c.ankle, t.place), wMid], ['piston', [k, tip], wMid, mul(c[tip], tipP)]]) {
+        const r = toePiston(t[name], mA, mB), key = `${k}${name === 'struts' ? 'Struts' : 'Piston'}${s}`;
+        add(key, `${t.part}-${name}`, `${side} ${t.label} piston`, k + s, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: r.piston });
+        if (name === 'struts') for (const e of ends) join(key, e + s); else r.pins.forEach((x, i) => pin([key, ends[i] + s], x, B));
+      }
     }
     for (const p of LEG_PINS) {
-      const between = { hip: ['groin', `hipBall${s}`], knee: [`thigh${s}`, `mid${s}`], shin: [`mid${s}`, `lower${s}`], ankle: [`lower${s}`, `foot${s}`], toes: [`foot${s}`, p.node + s] }[p.cut] ?? [`hipBall${s}`, `thigh${s}`];
+      const between = { hip: ['groin', `hipBall${s}`], knee: [`thigh${s}`, `mid${s}`], shin: [`mid${s}`, `lower${s}`], ankle: [`lower${s}`, `foot${s}`], toes: [`foot${s}`, p.toe + s] }[p.cut] ?? [`hipBall${s}`, `thigh${s}`];
       pin(between, [p.a, p.b, p.r], mul(B, c[p.node]), ...(p.cut ? [`${p.cut}${s}`] : []));
     }
     if (build.pistons) {

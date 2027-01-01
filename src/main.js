@@ -1,5 +1,5 @@
 import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial, Color } from 'three';
-import { loadPreviews } from './parts.js';
+import { loadPreviews, partMass } from './parts.js';
 import { RobotView, PALETTE } from './model.js';
 import { createScene, thumbnails } from './scene.js';
 import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, clampJoint } from './rig.js';
@@ -7,13 +7,15 @@ import { Poser, TARGETS, targetFor, makeSole } from './poser.js';
 import { POSES, makePose, mirrorPose, levelFoot } from './poses.js';
 import { CUT_GROUPS, CUTS, PRINT_PRESETS, splitPieces } from './pieces.js';
 import { findClashes } from './clash.js';
+import { checkBalance, explain } from './balance.js';
+import { createBalanceView } from './balance-view.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 /** el('button', { class, onclick, ... }, ...children) */
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (k in n && k !== 'list' && typeof v !== 'string') n[k] = v; else n.setAttribute(k, v === true ? '' : v); }
-  n.append(...kids.flat().filter((k) => k != null)); return n;
+  n.append(...kids.flat().filter((k) => k != null && k !== false)); return n;
 }
 const block = (title, ...kids) => el('div', { class: 'block' }, title && el('h2', {}, title), ...kids);
 
@@ -58,6 +60,8 @@ function travel(d) { if (!undoStack[at + d]) return; at += d; Object.assign(stat
 
 // ---------------------------------------------------------------- start
 const stage = createScene($('#view'));
+const balanceView = createBalanceView(); stage.scene.add(balanceView.group);
+let sole, showBalance = true;
 let view, poser, robot, pieces = [], thumbs = {}, centre = new Vector3();
 const PIECE_COLOURS = ['#c8553d', '#3d7ea6', '#e0a526', '#5b8f5a', '#8c6bb1', '#d98880', '#4fa3a0', '#b07d3c', '#7087c9', '#9aa84f', '#c46a9b', '#6c7a89'];
 const pieceMaterials = PIECE_COLOURS.map((c) => new MeshStandardMaterial({ color: c, roughness: 0.65 }));
@@ -87,7 +91,13 @@ function refresh() {
     });
   } else for (const [k, m] of view.meshes) { m.visible = true; m.material = clashing.has(k) ? clashMaterial : view.materials[m.userData.info.mat]; }
   if (poser && !poser.dragging) poser.place();
-  syncFields(); stage.invalidate();
+  drawBalance(); syncFields(); stage.invalidate();
+}
+
+function drawBalance() {
+  const on = showBalance && tab !== 'print', note = $('#balance'); balanceView.group.visible = on; note.hidden = !on; if (!on) return;
+  const r = checkBalance(robot.parts, partMass, sole.feet(state.pose));
+  balanceView.update(r, r.centre, r.ground); note.dataset.verdict = r.verdict; note.textContent = explain(r);
 }
 
 let clashTimer;
@@ -115,12 +125,12 @@ function select(id) { poser.select(id); drawPose(); stage.invalidate(); }
 
 const dots = new Map();
 function makeHandles() {
-  for (const [id, t] of Object.entries(TARGETS)) { const b = el('button', { class: 'handle', 'aria-label': `Pose ${t.label.toLowerCase()}`, onclick: () => select(id) }, el('span', {}, t.label)); dots.set(id, b); $('#handles').append(b); }
+  for (const [id, t] of Object.entries(TARGETS)) { if (t.list) continue; const b = el('button', { class: 'handle', 'aria-label': `Pose ${t.label.toLowerCase()}`, onclick: () => select(id) }, el('span', {}, t.label)); dots.set(id, b); $('#handles').append(b); }
   const v = new Vector3();
   stage.beforeRender(() => {
-    const N = nodeMatrices(state.pose), { clientWidth: w, clientHeight: h } = $('#stage'), sel = poser.selected, open = /^(ankle|toe)/.test(sel ?? '') && sel.at(-1);
+    const N = nodeMatrices(state.pose), { clientWidth: w, clientHeight: h } = $('#stage'), sel = poser.selected, open = /^(foot|ankle|toe)/.test(sel ?? '') && sel.at(-1);
     for (const [id, b] of dots) {
-      const t = TARGETS[id], on = tab === 'pose' && (poser.mode === 'limb' ? t.limb : t.joint || (t.toe && t.toe === open));
+      const t = TARGETS[id], on = tab === 'pose' && ((poser.mode === 'limb' ? t.limb : t.joint) || (t.toe && t.toe === open));
       b.hidden = !on; if (!on) continue;
       v.setFromMatrixPosition(poser.frame(id, N)).project(stage.camera);
       b.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`; b.setAttribute('aria-pressed', String(id === sel));
@@ -170,7 +180,7 @@ function drawBuild() {
     block('Right weapon', cards('weaponR', WEAPONS, (i) => i)),
     block('Left shin plate', cards('shinL', SHIN_ARMOUR, (i) => `plate-${i}`, true)),
     block('Right shin plate', cards('shinR', SHIN_ARMOUR, (i) => `plate-${i}`, true)),
-    block('Details', tick('pistons', 'Hip, knee and ankle pistons'), tick('cables', 'Neck cables'), tick('voidGens', 'Void shield generators'), tick('exhaust', 'Exhaust vents')),
+    block('Details', tick('pistons', 'Hip, knee, ankle and toe pistons'), tick('cables', 'Neck cables'), tick('voidGens', 'Void shield generators'), tick('exhaust', 'Exhaust vents')),
     block('Preview colours', el('p', { class: 'hint' }, 'Only for planning your paint job. They are not part of the download.'),
       el('div', { class: 'colours' }, [['armour', 'Armour'], ['weapon', 'Weapons'], ['frame', 'Frame'], ['metal', 'Metal']].map(([k, label]) => el('label', {}, label, el('input', { type: 'color', value: state.colours[k], oninput: (e) => { state.colours[k] = e.target.value; view.materials[k].color = new Color(e.target.value); stage.invalidate(); }, onchange: commit }))))),
   ]);
@@ -179,7 +189,7 @@ function drawBuild() {
 /** Re-renders a panel without losing keyboard focus or scroll position. */
 function keepFocus(root, kids) {
   const all = () => [...root.querySelectorAll('button, input, summary')], i = all().indexOf(document.activeElement), top = root.scrollTop;
-  root.replaceChildren(...kids); root.scrollTop = top; if (i >= 0) all()[i]?.focus({ preventScroll: true });
+  root.replaceChildren(...kids.filter(Boolean)); root.scrollTop = top; if (i >= 0) all()[i]?.focus({ preventScroll: true });
 }
 
 let fieldInputs = [];
@@ -193,26 +203,32 @@ function slider(f, oninput, onend) {
   num.addEventListener('change', () => { if (num.value !== '' && Number.isFinite(+num.value)) { const v = Math.max(f.min, Math.min(f.max, +num.value)); range.value = v; num.value = show_(v); oninput(v); onend(); } num.blur(); });
   return { node: el('div', { class: 'slider' }, el('label', { for: id }, f.label), range, el('div', { class: 'num' }, num, el('span', {}, f.unit))), sync, id: f.id };
 }
-function syncFields() { if (!poser?.selected || tab !== 'pose') return; const v = new Map(poser.read(poser.selected).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); }
+function syncFields() { if (!poser?.selected || tab !== 'pose') return; const s_ = poser.selected, lists = /^(foot|ankle)/.test(s_) ? [s_, `toes${s_.at(-1)}`] : [s_], v = new Map(lists.flatMap((k) => poser.read(k)).map((f) => [f.id, f.value])); for (const s of fieldInputs) if (v.has(s.id)) s.sync(v.get(s.id)); }
 
 function drawPose() {
   const id = poser.selected, t = TARGETS[id], limb = poser.mode === 'limb';
-  const setMode = (m) => { poser.mode = m; if (id && !(m === 'limb' ? t.limb : t.joint)) { const s = id.at(-1); poser.select(m === 'limb' ? (id === 'torso' ? 'body' : `foot${s}`) : `ankle${s}`); } drawPose(); stage.invalidate(); };
+  const setMode = (m) => { poser.mode = m; if (id && !t.toe && !(m === 'limb' ? t.limb : t.joint)) { const s = id.at(-1); poser.select(m === 'limb' ? (id === 'torso' ? 'body' : `foot${s}`) : `ankle${s}`); } drawPose(); stage.invalidate(); };
   const edit = (pose) => { state.pose = pose; refresh(); poser.place(); commit(); drawPose(); };
-  fieldInputs = id ? poser.fields(id).map((f) => slider(f, (v) => poser.setField(id, f.id, v), () => { poser.endField(); syncFields(); })) : [];
+  const sliders = (k) => poser.fields(k).map((f) => slider(f, (v) => poser.setField(k, f.id, v), () => { poser.endField(); syncFields(); }));
+  const toes = /^(foot|ankle)/.test(id ?? '') && `toes${id.at(-1)}`, own = id ? sliders(id) : [], toeInputs = toes ? sliders(toes) : [];
+  fieldInputs = [...own, ...toeInputs];
   const toggle = (key, label) => el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: poser[key], onchange: (e) => { poser[key] = e.target.checked; } }), label);
   keepFocus($('#pose'), [
     block(null,
       el('div', { class: 'seg', role: 'group', 'aria-label': 'Posing method' },
         el('button', { 'aria-pressed': String(limb), onclick: () => setMode('limb') }, 'Whole limb'), el('button', { 'aria-pressed': String(!limb), onclick: () => setMode('joint') }, 'Single joint')),
       el('p', { class: 'hint' }, limb ? 'Drag a foot or the body by its arrows and rings. Hips, knees and ankles follow, and stop at their real limits.' : 'Click any part to turn just that joint. Limits come from where the parts would collide.')),
-    id ? block(t.label, fieldInputs.map((f) => f.node),
+    id ? block(t.label, own.map((f) => f.node),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => { poser.reset(id); syncFields(); } }, `Reset ${t.foot ? 'foot' : t.body ? 'body' : 'joint'}`),
         t.foot && el('button', { class: 'btn', onclick: () => edit(levelFoot(state.pose, t.foot, state.build)) }, 'Flatten sole')))
       : block('Nothing selected', el('p', { class: 'hint' }, 'Click the robot or one of the round handles.')),
+    toes && block(TARGETS[toes].label, el('p', { class: 'hint' }, 'Each front toe bends at two joints, the rear toe at one. You can also click the dots on the foot.'), toeInputs.map((f) => f.node),
+      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => { poser.reset(toes); syncFields(); } }, 'Reset toes'))),
     block('Ready-made poses', el('div', { class: 'chips' }, POSES.map((p) => el('button', { onclick: () => edit(makePose(p.id, state.build)) }, p.label))),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => edit(mirrorPose(state.pose, state.build)) }, 'Swap left and right'), el('button', { class: 'btn', onclick: () => edit(makePose('stand', state.build)) }, 'Reset everything'))),
-    block('While posing', toggle('plant', 'Feet stay put when the body moves'), toggle('stand', 'Keep the robot standing on the mat')),
+    block('While posing', toggle('plant', 'Feet stay put when the body moves'), toggle('stand', 'Keep the robot standing on the mat'),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: showBalance, onchange: (e) => { showBalance = e.target.checked; refresh(); } }), 'Show the balance point'),
+      el('p', { class: 'hint' }, 'Balance is worked out from the volume of every part, in one kind of plastic. Uneven infill, heavy paint or a base will shift it.')),
   ]);
 }
 
@@ -259,7 +275,7 @@ function download(only) {
 try {
   const geometries = await loadPreviews();
   view = new RobotView(geometries); stage.scene.add(view.group);
-  const sole = makeSole(geometries, (p) => assemble(defaultBuild(), p).parts);
+  sole = makeSole(geometries, (p) => assemble(defaultBuild(), p).parts);
   stage.ground.position.z = sole.ground;
   const restored = restore();
   if (!restored) state.pose = makePose('march', state.build);

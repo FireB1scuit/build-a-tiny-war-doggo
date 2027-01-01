@@ -30,13 +30,15 @@ function mesh(id) {
   }
   return cache.get(id);
 }
-const ray = new Ray(), DIR = new Vector3(0.371, 0.593, 0.715).normalize(), hit = {};
-/** mm a point sits inside a mesh (0 outside). Overlapping shells are handled by signed crossings. */
+const ray = new Ray(), DIRS = [[0.371, 0.593, 0.715], [-0.642, 0.219, 0.735], [0.283, -0.811, 0.512]].map((d) => new Vector3(...d).normalize()), hit = {};
+/** mm a point sits inside a mesh (0 outside). Overlapping shells are handled by signed crossings; a ray that
+ * slips through an edge is outvoted by two others. */
 function depth(m, p) {
   if (!m.box.containsPoint(p)) return 0;
-  ray.origin.copy(p); ray.direction.copy(DIR);
-  let w = 0; for (const h of m.bvh.raycast(ray, DoubleSide)) w += h.face.normal.dot(DIR) > 0 ? 1 : -1;
-  return w > 0 ? m.bvh.closestPointToPoint(p, hit).distance : 0;
+  ray.origin.copy(p);
+  const inside = (d) => { ray.direction.copy(d); let w = 0; for (const h of m.bvh.raycast(ray, DoubleSide)) w += h.face.normal.dot(d) > 0 ? 1 : -1; return w > 0; };
+  const a = inside(DIRS[0]), b = inside(DIRS[1]);
+  return (a === b ? a : inside(DIRS[2])) ? m.bvh.closestPointToPoint(p, hit).distance : 0;
 }
 function depths(A, B) {
   const ma = mesh(A.part), mb = mesh(B.part), M = new Matrix4().copy(B.matrix).invert().multiply(A.matrix), p = new Vector3();
@@ -77,7 +79,14 @@ const jobs = [
     { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|heelL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
     ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, name: `leg.ankle${k}@${shinL}`, build: { shinL }, moving: 'footL|heelL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
   ]),
-  ...['Mid', 'In', 'Out', 'Rear'].map((k) => ({ id: `legL.toe${k}`, moving: `toe${k}L`, still: `plateL|lowerL|${k === 'Rear' ? 'heelL|' : ''}${['Mid', 'In', 'Out', 'Rear'].filter((x) => x !== k).map((x) => `toe${x}L`).join('|')}`, cap: 20 })),
+  ...['Mid', 'In', 'Out'].flatMap((k) => {
+    const rest = `plateL|lowerL|footL|${['Mid', 'In', 'Out'].filter((x) => x !== k).map((x) => `toe${x}(Base|Tip)?L`).join('|')}`;
+    return [
+      { id: `legL.toe${k}`, moving: `toe${k}(Tip)?L`, still: `toe${k}BaseL|${rest}`, cap: 45 },
+      { id: `legL.toe${k}Tip`, moving: `toe${k}TipL`, still: `toe${k}L|toe${k}BaseL|${rest}`, cap: 45 },
+    ];
+  }),
+  { id: 'legL.toeRear', moving: 'toeRearL', still: 'heelL|footL|lowerL|anklePiston\\d[tr]L', cap: 45 },
   ...Object.keys(WEAPONS).flatMap((w) => ['yaw', 'pitch', 'roll'].map((k) => ({ id: `armL.${k}`, name: `weapon.${w}.${k}`, build: { weaponL: w }, moving: 'weaponL\\d*', still: 'armL|torso|carapace|reactorL|groin|thighL|hipRingL', cap: k === 'roll' ? 30 : 60 }))),
 ];
 if (!isMainThread) parentPort.on('message', (i) => parentPort.postMessage({ i, r: sweep(jobs[i]) }));

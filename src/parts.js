@@ -11,6 +11,8 @@ const loadManifest = async () => {
 };
 /** For contexts that only need print meshes (the export worker). */
 export async function initDecoder() { await MeshoptDecoder.ready; manifest ??= await loadManifest(); }
+/** Volume and weight centre of a part: { solid, skin }, each [mm³, x, y, z]. */
+export const partMass = (id) => manifest[id].mass;
 const printCache = new Map();
 
 async function fetchBytes(name) {
