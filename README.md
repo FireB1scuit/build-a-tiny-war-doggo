@@ -36,6 +36,10 @@ Joint limits are measured from the parts themselves: each joint stops where two 
 - Chapter symbols: adapted from [wh40k-icon](https://github.com/Certseeds/wh40k-icon), CC BY-NC-SA 4.0: for your own models, not for sale. Chapter names and badges belong to Games Workshop.
 - Armour tools and accessories: from [Pauldron Forge](https://github.com/FireB1scuit/pauldron-forge).
 
+## Fire's Toolbox
+
+This tool is part of [Fire's Toolbox](https://fireb1scuit.github.io/FireB1scuit-s-minihobby-toolbox/). The hub button, the banner, the logo and the shared colours come from `src/toolbox`, which is a copy: change them in the [hub repository](https://github.com/FireB1scuit/FireB1scuit-s-minihobby-toolbox) and run `npm run sync` there.
+
 ## Working on it
 
 ```

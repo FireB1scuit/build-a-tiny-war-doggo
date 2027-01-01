@@ -2,19 +2,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-
-const MAT = '#3e4846';
+import { themed } from './ui/dom.js';
 
 function matTexture(aniso) {
   // 500 x 500 mm of ruled mat, 10 mm grid, heavier line and numerals every 50 mm
   const S = 2048, c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d'), mm = S / 500;
-  g.fillStyle = MAT; g.fillRect(0, 0, S, S);
+  g.fillStyle = themed('--tb-raise-2'); g.fillRect(0, 0, S, S);
   for (let i = 0; i <= 50; i++) {
     const big = i % 5 === 0; g.strokeStyle = big ? 'rgba(226,232,222,.42)' : 'rgba(226,232,222,.13)'; g.lineWidth = big ? 2.4 : 1.4;
     g.beginPath(); g.moveTo(i * 10 * mm, 0); g.lineTo(i * 10 * mm, S); g.moveTo(0, i * 10 * mm); g.lineTo(S, i * 10 * mm); g.stroke();
   }
-  g.fillStyle = 'rgba(226,232,222,.6)'; g.font = '600 24px "Barlow Condensed", sans-serif';
+  g.fillStyle = 'rgba(226,232,222,.6)'; g.font = '600 24px Barlow, sans-serif';
   for (let i = -4; i <= 4; i++) if (i) { g.fillText(`${Math.abs(i * 50)}`, S / 2 + i * 50 * mm + 5, S / 2 - 6); g.fillText(`${Math.abs(i * 50)}`, S / 2 + 6, S / 2 + i * 50 * mm - 6); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; return t;
 }
@@ -23,7 +22,7 @@ export function createScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92;
-  const scene = new THREE.Scene(); scene.background = new THREE.Color('#2b3231'); scene.fog = new THREE.Fog('#2b3231', 700, 1500);
+  const scene = new THREE.Scene(); const room = themed('--tb-raise'); scene.background = new THREE.Color(room); scene.fog = new THREE.Fog(room, 700, 1500);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.45;
   scene.add(new THREE.HemisphereLight('#f4f1e6', '#39413f', 0.7));
   const key = new THREE.DirectionalLight('#fff3dc', 2.6); key.position.set(-190, -260, 380); key.castShadow = true;
@@ -33,7 +32,7 @@ export function createScene(canvas) {
   scene.add(key, rim);
 
   const mat = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }));
-  const table = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: '#2f3635', roughness: 1 }));
+  const table = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: room, roughness: 1 }));
   mat.receiveShadow = table.receiveShadow = true; table.position.z = -1.5;
   const ground = new THREE.Group(); ground.add(mat, table); scene.add(ground);
   const paint = () => { mat.material.map = matTexture(renderer.capabilities.getMaxAnisotropy()); mat.material.needsUpdate = true; };
@@ -69,7 +68,7 @@ export function thumbnails(jobs) {
   const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setSize(240, 180);
   const s = new THREE.Scene(), cam = new THREE.OrthographicCamera(); cam.up.set(0, 0, 1);
   const L = new THREE.DirectionalLight('#fff', 2.8); L.position.set(-1, -1.4, 2); s.add(L, new THREE.HemisphereLight('#fff', '#777', 1.9));
-  const m = new THREE.MeshStandardMaterial({ color: '#6d7573', roughness: 0.75 }), out = {};
+  const m = new THREE.MeshStandardMaterial({ color: '#a3aec6', roughness: 0.75 }), out = {};
   for (const { id, meshes, dir } of jobs) {
     const g = new THREE.Group(), pts = [], v = new THREE.Vector3();
     for (const [geo, matrix] of meshes) { const k = new THREE.Mesh(geo, m); k.matrixAutoUpdate = false; k.matrix.copy(matrix); g.add(k); }

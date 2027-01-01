@@ -12,7 +12,6 @@
     "test": "node --test \"tests/*.test.mjs\""
   },
   "dependencies": {
-    "@fontsource/barlow": "^6.0.3",
     "@fontsource/barlow-condensed": "^6.0.3",
     "@fontsource/black-ops-one": "^5.3.1",
     "@fontsource/cinzel": "^5.3.1",

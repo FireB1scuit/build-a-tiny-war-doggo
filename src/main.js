@@ -1,3 +1,4 @@
+import './toolbox/toolbox.js';
 import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial } from 'three';
 import { deflateSync, inflateSync } from 'fflate';
 import { loadPreviews, partMass, partInfo } from './parts.js';

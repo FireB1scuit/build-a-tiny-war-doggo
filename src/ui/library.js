@@ -1,5 +1,5 @@
 // Where artwork is picked: symbols (kit originals, chapters, 4,000 icons, lettering, own pictures) and accessories.
-import '@fontsource/cinzel/latin-700.css'; import '@fontsource/unifrakturcook/latin-700.css'; import '@fontsource/pirata-one/latin-400.css'; import '@fontsource/metamorphous/latin-400.css'; import '@fontsource/black-ops-one/latin-400.css'; import '@fontsource/orbitron/latin-700.css';
+import '@fontsource/barlow-condensed/700.css'; import '@fontsource/cinzel/latin-700.css'; import '@fontsource/unifrakturcook/latin-700.css'; import '@fontsource/pirata-one/latin-400.css'; import '@fontsource/metamorphous/latin-400.css'; import '@fontsource/black-ops-one/latin-400.css'; import '@fontsource/orbitron/latin-700.css';
 import { GEAR, gearGroups } from '../art/gear.js';
 import { artLabel, artSvg, chapterList, chapterPath, FONTS, iconBody, iconNames, label, loadChapters, loadIcons, SHELVES } from '../art/library.js';
 import { MARKS } from '../art/marks.js';

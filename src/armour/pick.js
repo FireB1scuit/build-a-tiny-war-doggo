@@ -2,6 +2,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Group } from 'three';
 import { asSeen } from './design.js';
 import { clamp, localCoords } from './panel.js';
+import { themed } from '../ui/dom.js';
 
 const side = new MeshBasicMaterial({ side: DoubleSide });
 export class PanelPick {
@@ -37,7 +38,7 @@ export class PanelPick {
 export class Marks {
   constructor() {
     this.group = new Group(); this.group.matrixAutoUpdate = false; const line = (color, opacity) => { const m = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color, transparent: true, opacity })); m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m); return m; };
-    this.edge = line('#e9b824', 0.95); this.sel = line('#ffffff', 0.9);
+    this.edge = line(themed('--tb-focus'), 0.95); this.sel = line('#ffffff', 0.9);
   }
   set(which, points) { const m = this[which]; m.visible = !!points; if (points) { m.geometry.dispose(); m.geometry = new BufferGeometry(); m.geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3)); } }
   place(matrix) { this.group.matrix.copy(matrix); this.group.matrixWorldNeedsUpdate = true; }

@@ -1,5 +1,7 @@
 // Small helpers the panels are made with.
 export const $ = (s, r = document) => r.querySelector(s);
+/** A colour of the toolbox theme, for what is drawn in 3D or on a canvas: themed('--tb-flame'). */
+export const themed = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** el('button', { class, onclick, ... }, ...children) */
 export function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
