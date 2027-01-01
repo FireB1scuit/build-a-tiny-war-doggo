@@ -52,7 +52,12 @@ export function createScene(canvas) {
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w / h < 1 ? 44 : 32; camera.updateProjectionMatrix(); invalidate();
   };
   new ResizeObserver(resize).observe(canvas.parentElement); resize();
-  renderer.setAnimationLoop(() => { orbit.update(); if (!dirty) return; dirty = false; for (const f of before) f(); renderer.render(scene, camera); });
+  renderer.setAnimationLoop(() => {
+    orbit.update(); if (!dirty) return; dirty = false;
+    camera.updateMatrixWorld(); // the joint dots are placed before the draw, so they need this frame's camera, not the last one's
+    for (const f of before) f();
+    renderer.render(scene, camera);
+  });
 
   const VIEWS = { home: [-0.72, -1, 0.34], front: [0, -1, 0.06], side: [-1, 0, 0.06], back: [0.5, 1, 0.3] };
   const look = (name, centre) => { orbit.target.copy(centre); camera.position.copy(centre).addScaledVector(new THREE.Vector3(...VIEWS[name]).normalize(), 660); orbit.update(); invalidate(); };
