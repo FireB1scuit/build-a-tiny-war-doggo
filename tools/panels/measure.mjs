@@ -1,8 +1,8 @@
 // Measures a panel's outer surface and works out the plain plate under its decoration.
 import { makeFrame } from '../../src/armour/frame.js';
 
-/** Outermost surface over a grid of (u, v): { nu, nv, step, r, shell, nx } with r = NaN where nothing is hit. cap: ignore anything further out. */
-export function outerMap(def, { verts, idx }, shell, step) {
+/** Outermost surface over a grid of (u, v): { nu, nv, step, r, shell, nx } with r = NaN where nothing is hit. cap: ignore anything further out. skip: solids left out. */
+export function outerMap(def, { verts, idx }, shell, step, skip) {
   const F = makeFrame(def), [u0, u1] = def.u, [v0, v1] = def.v, nu = Math.round((u1 - u0) / step) + 1, nv = Math.round((v1 - v0) / step) + 1;
   const r = new Float32Array(nu * nv).fill(NaN), who = new Int32Array(nu * nv).fill(-1), face = new Float32Array(nu * nv);
   const Q = new Float32Array(verts.length); for (let i = 0; i < verts.length; i += 3) Q.set(F.to(verts[i], verts[i + 1], verts[i + 2]), i);
@@ -29,7 +29,7 @@ export function outerMap(def, { verts, idx }, shell, step) {
     }
   };
   for (let t = 0; t < idx.length; t += 3) {
-    const [i, j, k] = [idx[t], idx[t + 1], idx[t + 2]], vs = [Q[i * 3 + 1], Q[j * 3 + 1], Q[k * 3 + 1]]; if (Math.max(...vs) < v0 || Math.min(...vs) > v1) continue;
+    if (skip?.has(shell.of[t / 3])) continue; const [i, j, k] = [idx[t], idx[t + 1], idx[t + 2]], vs = [Q[i * 3 + 1], Q[j * 3 + 1], Q[k * 3 + 1]]; if (Math.max(...vs) < v0 || Math.min(...vs) > v1) continue;
     const a = P(i), b = P(j), c = P(k), e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]], l = Math.hypot(...n); if (l < 1e-12) continue; n[0] /= l; n[1] /= l; n[2] /= l;
     put([Q[i * 3], Q[i * 3 + 1]], [Q[j * 3], Q[j * 3 + 1]], [Q[k * 3], Q[k * 3 + 1]], n, n[0] * a[0] + n[1] * a[1] + n[2] * a[2], shell.of[t / 3], 0, a, b, c);

@@ -46,7 +46,7 @@ export class RobotView {
 
   /** Has its own paint for every point: an armour surface or a swapped ornament. */
   static made(p) { return !!p.slot || p.part.includes('='); }
-  material(p) { return RobotView.made(p) ? this.surfaces[p.mat] : this.materials[p.mat]; }
+  material(p) { return RobotView.made(p) ? this.surfaces[p.mat] : this.geometries.get(p.part)?.groups.length ? [this.materials[p.mat], this.materials.trim] : this.materials[p.mat]; }
 
   geometry(p) {
     if (RobotView.made(p)) return this.forge.geometry(p.part);

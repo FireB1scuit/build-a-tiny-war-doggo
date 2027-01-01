@@ -52,6 +52,8 @@ export function massOf({ positions: P, indices: I }) {
   return Math.abs(m) > 1e-9 ? [m, x / m + ox, y / m + oy, z / m + oz] : [0, 0, 0, 0];
 }
 
+/** Triangles narrower than this lean any which way (mm). */
+const NEEDLE = 0.04;
 /**
  * All solids as one mesh for the screen: smooth shading except across sharp edges, and paint for every point.
  * zone: weights of trim, symbol, detail and pattern. piece: an accessory's own colour (and 255 where there is one).
@@ -60,10 +62,11 @@ export function massOf({ positions: P, indices: I }) {
 export function display(parts, crease = Math.cos(Math.PI / 4.5)) {
   const P = [], N = [], Z = [], C = [], idx = [], groups = [];
   for (const { id, positions: pos, indices: I, weights: W } of parts) {
-    const start = idx.length, tris = I.length / 3, fn = new Float32Array(I.length), len = new Float32Array(tris), at = new Uint32Array(pos.length / 3 + 1);
+    const start = idx.length, tris = I.length / 3, fn = new Float32Array(I.length), len = new Float32Array(tris), at = new Uint32Array(pos.length / 3 + 1), thin = new Uint8Array(tris);
     for (let t = 0; t < tris; t++) {
       const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
       fn[t * 3] = uy * vz - uz * vy; fn[t * 3 + 1] = uz * vx - ux * vz; fn[t * 3 + 2] = ux * vy - uy * vx; len[t] = Math.hypot(fn[t * 3], fn[t * 3 + 1], fn[t * 3 + 2]) || 1e-12;
+      thin[t] = len[t] < NEEDLE * Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(ux - vx, uy - vy, uz - vz)) ? 1 : 0;
       for (let k = 0; k < 3; k++) at[I[t * 3 + k] + 1]++;
     }
     for (let v = 1; v < at.length; v++) at[v] += at[v - 1];
@@ -71,7 +74,8 @@ export function display(parts, crease = Math.cos(Math.PI / 4.5)) {
     for (let v = 0; v < at.length - 1; v++) {
       const made = []; // the copies of this point, one per distinct normal
       for (let j = at[v]; j < at[v + 1]; j++) {
-        const i = round[j], t = (i / 3) | 0; let x = 0, y = 0, z = 0;
+        const i = round[j]; let t = (i / 3) | 0; if (thin[t]) for (let q = at[v]; q < at[v + 1]; q++) { const o = (round[q] / 3) | 0; if (len[o] > len[t]) t = o; } // shaded like the surface it lies in
+        let x = 0, y = 0, z = 0;
         for (let q = at[v]; q < at[v + 1]; q++) { const o = (round[q] / 3) | 0; if (fn[o * 3] * fn[t * 3] + fn[o * 3 + 1] * fn[t * 3 + 1] + fn[o * 3 + 2] * fn[t * 3 + 2] >= crease * len[o] * len[t]) { x += fn[o * 3]; y += fn[o * 3 + 1]; z += fn[o * 3 + 2]; } }
         const l = 127 / (Math.hypot(x, y, z) || 1); x = Math.round(x * l); y = Math.round(y * l); z = Math.round(z * l);
         let hit = made.find((m) => m.x === x && m.y === y && m.z === z);

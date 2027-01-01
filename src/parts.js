@@ -35,7 +35,12 @@ function decode(bytes, d, part) {
 }
 
 /** Flat-shaded on hard edges, smooth elsewhere: split normals by crease angle. */
-function toGeometry({ positions, indices }, creaseCos = Math.cos(Math.PI / 5)) {
+function toGeometry({ positions, indices }, trim, creaseCos = Math.cos(Math.PI / 5)) {
+  if (trim) { // two sets of triangles, each with its own paint
+    const parts = [toGeometry({ positions, indices }), toGeometry(trim)], g = new BufferGeometry(); let at = 0;
+    for (const k of ['position', 'normal']) { const [a, b] = parts.map((p) => p.attributes[k].array), all = new Float32Array(a.length + b.length); all.set(a); all.set(b, a.length); g.setAttribute(k, new BufferAttribute(all, 3)); }
+    parts.forEach((p, i) => { const n = p.attributes.position.count; g.addGroup(at, n, i); at += n; }); return g;
+  }
   const tris = indices.length / 3, fn = new Float32Array(indices.length);
   const start = new Uint32Array(positions.length / 3 + 1);
   for (let t = 0; t < tris; t++) {
@@ -75,7 +80,7 @@ export async function loadPreviews() {
   return twice(async (fresh) => {
     const [m, bytes] = await Promise.all([loadManifest(fresh), fetchBytes('preview.bin', fresh)]);
     manifest = m;
-    return new Map(Object.entries(m).map(([id, part]) => [id, toGeometry(decode(bytes, part.preview, part))]));
+    return new Map(Object.entries(m).map(([id, part]) => [id, toGeometry(decode(bytes, part.preview, part), part.trim && decode(bytes, part.trim, part))]));
   });
 }
 

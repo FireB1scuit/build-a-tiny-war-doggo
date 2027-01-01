@@ -7,13 +7,12 @@ Pose and customise a Warhound kit in the browser, then download it ready to prin
 ## What you can do
 
 - **Build:** pick a weapon for each arm (six to choose from).
-- **Decorate the armour:** the robot starts plain, with every eagle, skull, trim and rivet taken off. Click a panel, then:
+- **Decorate the armour:** the robot starts plain, with every eagle, skull, scroll and fleur-de-lis taken off. The kit's trims and rivets stay as they were sculpted. Click a panel, then:
   - **Surface:** cover it with a pattern (scales, hexes, studs, cracks and more), raised or sunk.
-  - **Trims:** build edge trims along each side of the panel, with your choice of shape, edge and ornament.
   - **Symbols:** add the kit's own badges, chapter symbols, about 4,000 icons, lettering or your own pictures. Drag them around on the model.
   - **Accessories and rivets:** place skulls, chains, scrolls, purity seals and single rivets.
-  - **Damage:** scratches, dents, bullet hits and chipped edges.
-  - **Kit original** puts back the decoration the kit came with, on one panel or on all of them.
+  - **Damage:** scratches, dents and bullet hits.
+  - **Kit original** puts back the sculpted decoration the kit came with, on one panel or on all of them. Each piece can be moved, turned, resized or removed.
 - **Pose a whole limb:** drag or rotate a foot on all three axes and the hip, both knees and the ankle follow. Drag the body and the feet stay planted.
 - **Pose a single joint:** click any part to turn just that joint. Front toes bend at two joints and rear toes at one, and the toe pistons swivel on their end blocks and slide to match.
 - **Toes move by themselves:** they press flat on the mat as the foot tilts and curl when it lifts. Move a toe yourself and that foot keeps your setting until you tick the box again.
@@ -59,8 +58,8 @@ Pushing to `main` tests, builds and deploys to GitHub Pages.
 | `src/balance.js` | Weight centre and whether the pose stands up |
 | `src/pieces.js` | Cuts and print presets |
 | `src/stl.js` | STL writer |
-| `tools/build-panels.mjs` | Takes the decoration off the source armour and writes plain panels and the kit's badges to `public/panels` |
-| `tools/build-models.mjs` | Source STLs to the compact meshes in `public/models` |
+| `tools/build-panels.mjs` | Measures the open plate inside the trims and writes it, with the kit's sculpted decoration, to `public/panels` |
+| `tools/build-models.mjs` | Source STLs, with the decoration taken off, to the compact meshes in `public/models` |
 | `tools/measure-limits.mjs` | Re-measures `limits.json` |
 | `tools/piston-clip.mjs` | Finds pistons running through other parts |
 

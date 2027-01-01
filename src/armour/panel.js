@@ -22,13 +22,13 @@ export function localCoords(f, p, n, o = 0) {
 
 /**
  * data: { frame, u0, v0, cell, nu, nv, r: heights of the plate on that grid, loops: outlines as flat [u, v, ...] lists
- * (the first is the outside), runs: [{ loop, from, to, side }] stretches of outline between corners, as point numbers }
+ * (islands anticlockwise, holes clockwise), runs: [{ loop, from, to, side }] stretches of outline between corners, as point
+ * numbers, studs: [[u, v, radius]] rivets of the kit that stand on it }
  */
 export class Panel {
   constructor(data) {
-    Object.assign(this, data); this.F = makeFrame(data.frame);
-    let [u0, u1, v0, v1] = [1e9, -1e9, 1e9, -1e9]; const L = data.loops[0];
-    for (let i = 0; i < L.length; i += 2) { u0 = Math.min(u0, L[i]); u1 = Math.max(u1, L[i]); v0 = Math.min(v0, L[i + 1]); v1 = Math.max(v1, L[i + 1]); }
+    Object.assign(this, { runs: [], studs: [] }, data); this.F = makeFrame(data.frame);
+    let [u0, u1, v0, v1] = [1e9, -1e9, 1e9, -1e9]; for (const L of data.loops) for (let i = 0; i < L.length; i += 2) { u0 = Math.min(u0, L[i]); u1 = Math.max(u1, L[i]); v0 = Math.min(v0, L[i + 1]); v1 = Math.max(v1, L[i + 1]); }
     this.box = [u0, u1, v0, v1];
     this.edges = this.#edges();
   }

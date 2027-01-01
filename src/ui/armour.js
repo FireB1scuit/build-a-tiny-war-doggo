@@ -1,37 +1,32 @@
-// The Armour tab: pick a panel, then change its surface, trims, symbols, accessories, rivets and battle damage.
+// The Armour tab: pick a panel, then change its surface, symbols, accessories, rivets and battle damage.
 import { Raycaster, Vector2 } from 'three';
 import { GEAR, GEAR_MIN, gearInfo } from '../art/gear.js';
 import { CHAPTER_MIN } from '../art/library.js';
-import { artKey, detailDefaults, isGear, isPlain, newGear, newId, newSymbol, patternDefaults, runInfo } from '../armour/design.js';
+import { artKey, isGear, isPlain, newGear, newId, newSymbol, patternDefaults, runInfo } from '../armour/design.js';
 import { alike, kitSpots, plainSpots, SLOT_IDS, SLOTS, styleFor, variantsOf, wearFor } from '../armour/designs.js';
 import { MAX_CARVE } from '../armour/panel.js';
-import { STAMP_DETAILS } from '../armour/patterns.js';
 import { Marks, PanelPick } from '../armour/pick.js';
 import { otherSide, slotsOn, SLOT_GROUPS, SPOTS } from '../armour/slots.js';
 import { uploadOf } from '../armour/uploads.js';
 import { block, btn, check, el, fold, hint, keepFocus, seg, slider, tiles } from './dom.js';
 import { artPic, gearLibrary, nameOf, symbolLibrary } from './library.js';
-import { patternThumb, trimThumb } from './thumbs.js';
+import { patternThumb } from './thumbs.js';
 
-const SECTIONS = [['surface', 'Surface'], ['trims', 'Trims'], ['symbols', 'Symbols'], ['gear', 'Accessories'], ['rivets', 'Rivets'], ['damage', 'Damage']];
+const SECTIONS = [['surface', 'Surface'], ['symbols', 'Symbols'], ['gear', 'Accessories'], ['rivets', 'Rivets'], ['damage', 'Damage']];
 const PATTERNS = [
   ['Pieces', [['smooth', 'Smooth'], ['studs', 'Studs'], ['spikes', 'Spikes'], ['rivets', 'Rivets'], ['icon', 'Symbol']]],
   ['Armour', [['scales', 'Scales'], ['feathers', 'Feathers'], ['chainmail', 'Chainmail'], ['hex', 'Hexes'], ['quilt', 'Quilted'], ['plates', 'Plating'], ['weave', 'Weave'], ['ribs', 'Ribs'], ['bands', 'Bands']]],
   ['Texture', [['circuit', 'Circuitry'], ['runes', 'Runes'], ['cracks', 'Cracked'], ['hammered', 'Hammered'], ['hazard', 'Hazard'], ['checker', 'Checks']]],
   ['Heraldic', [['halved', 'Halved'], ['quartered', 'Quartered'], ['pale', 'Stripe'], ['bend', 'Sash'], ['saltire', 'Saltire'], ['chevron', 'Chevron']]],
 ];
-const PROFILES = [['none', 'None'], ['kit', 'Kit original'], ['flat', 'Flat'], ['bevel', 'Bevelled'], ['stepped', 'Stepped'], ['channel', 'Channel'], ['double', 'Twin bead'], ['chain', 'Chain']];
-const EDGES = [['straight', 'Straight'], ['crenel', 'Battlement'], ['teeth', 'Teeth'], ['scallop', 'Scalloped']];
-const DETAILS = [['none', 'Plain'], ['rivets', 'Rivets'], ['bolts', 'Bolts'], ['spikes', 'Spikes'], ['squares', 'Squares'], ['diamonds', 'Diamonds'], ['icon', 'Symbol'], ['hazard', 'Hazard'], ['chevrons', 'Chevrons'], ['meander', 'Meander'], ['runes', 'Runes'], ['notches', 'Notches']];
 const RELIEFS = [['flat', 'Flat'], ['bevel', 'Bevelled'], ['round', 'Rounded'], ['chisel', 'Chiselled'], ['outline', 'Outline']];
 const PLATES = [['none', 'None'], ['circle', 'Disc'], ['ring', 'Ring'], ['shield', 'Shield'], ['square', 'Square'], ['diamond', 'Diamond'], ['hex', 'Hex']];
-const SIDE_NAMES = { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', inner: 'Openings' };
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b), r1 = (x) => Math.round(x * 10) / 10, r2 = (x) => Math.round(x * 100) / 100;
 
 export class ArmourTab {
   /** app: { root, state, designs, panels, forge, stage, view, robot(), refresh(), commit(), say(text, bad), colours(), active() }. */
   constructor(app) {
-    Object.assign(this, app); this.slot = null; this.section = 'surface'; this.layer = null; this.trim = 0; this.both = false; this.live = false; this.picks = new Map(); this.rivet = null; this.marks = new Marks(); this.stage.scene.add(this.marks.group);
+    Object.assign(this, app); this.slot = null; this.section = 'surface'; this.layer = null; this.both = false; this.live = false; this.picks = new Map(); this.rivet = null; this.marks = new Marks(); this.stage.scene.add(this.marks.group);
     this.#pointer();
   }
 
@@ -46,14 +41,6 @@ export class ArmourTab {
   /** Ends a slider move: the full-quality version follows. */
   settle() { this.live = false; this.refresh(); this.commit(); this.draw(); }
   surface(p, live) { this.edit((d) => ({ ...d, surface: { ...d.surface, ...p } }), live); }
-  setTrim(p, live) {
-    this.edit((d) => {
-      const trims = d.trims.map((t, i) => (i === this.trim ? { ...t, ...p } : t)), edges = { ...d.edges }, mine = this.trim + 1;
-      // a first shape for this trim: put it on every side the other one leaves bare
-      if (p.profile && p.profile !== 'none' && d.trims[this.trim].profile === 'none' && !Object.values(edges).includes(mine)) for (const s of Object.keys(edges)) if (!edges[s] || d.trims[edges[s] - 1].profile === 'none') edges[s] = mine;
-      return { ...d, trims, edges };
-    }, live);
-  }
   setLayer(p, live) { this.edit((d) => ({ ...d, symbols: d.symbols.map((s) => (s.id === this.layer ? { ...s, ...p } : s)) }), live); }
   get picked() { return this.slot ? this.design().symbols.find((s) => s.id === this.layer) ?? null : null; }
 
@@ -106,7 +93,7 @@ export class ArmourTab {
     if (this.section === 'rivets' && at && pick?.inside(...at)) { const n = this.newRivet(); return this.edit((d) => { this.rivet = d.rivets.length; return { ...d, rivets: [...d.rivets, { u: r2(at[0]), v: r2(at[1]), ...n }] }; }); }
     if (this.layer) { this.layer = null; this.draw(); this.mark(); }
   }
-  newRivet() { const kit = this.designs.head(this.slot).rivets, k = this.designs.scale(this.slot); return this.rivetSize ?? (kit.length ? { r: r2(kit[0].r), h: r2(kit[0].h) } : { r: r2(0.35 * k), h: r2(0.25 * k) }); }
+  newRivet() { const k = this.designs.scale(this.slot); return this.rivetSize ?? { r: r2(0.35 * k), h: r2(0.25 * k) }; }
   /** Delete and Escape while this tab is open. Returns true if it did something. */
   key(k) {
     if (k === 'escape') { if (this.layer || this.rivet !== null) { this.layer = null; this.rivet = null; this.draw(); this.mark(); } else this.select(null); return true; }
@@ -125,7 +112,7 @@ export class ArmourTab {
     const on = this.present(), { state } = this, done = (s) => !isPlain(this.design(s));
     const all = (armour, spots, text) => { state.armour = armour; Object.assign(state.build, spots); this.refresh(); this.commit(); this.draw(); this.say(text); };
     return [
-      block(null, hint('Click an armour panel on the robot, or pick one here, to change its surface, trims, symbols, accessories and battle damage.'),
+      block(null, hint('Click an armour panel on the robot, or pick one here, to change its surface, symbols, accessories and battle damage. The trims and rivets of the kit stay.'),
         el('div', { class: 'row' }, btn('Kit original everywhere', () => all(this.designs.kitAll({ shinR: 'shinEagle' }), kitSpots(), 'The original decoration is back. Every piece of it can be changed.')), btn('Everything plain', () => all({}, plainSpots(), 'All decoration removed. Undo brings it back.')))),
       block('Panels', SLOT_GROUPS.map(([name, list]) => { const l = list.filter((s) => on.includes(s)); return l.length ? el('fieldset', {}, el('legend', {}, name), el('div', { class: 'chips' }, l.map((s) => el('button', { class: done(s) ? 'done' : '', onclick: () => this.select(s) }, SLOTS[s].label)))) : null; }), on.some(done) && hint('Panels with a yellow mark are decorated.')),
       block('Loose ornaments', hint('Small pieces of the kit that stand off the armour. Leave them off, put the originals back, or swap in an accessory.'), Object.entries(SPOTS).map(([k, s]) => this.#spot(k, s)).filter(Boolean)),
@@ -146,7 +133,7 @@ export class ArmourTab {
         to && on.includes(to) && check('Keep left and right the same', this.both, (v) => { this.both = v; if (v) this.edit((x) => x); else this.draw(); }),
         el('div', { class: 'row tight' }, kits.map(([from, label]) => btn(`Kit ${label.toLowerCase()}`, () => { this.layer = null; this.edit(() => this.designs.kit(slot, from)); })), btn('Plain', () => { this.layer = null; this.edit(() => this.designs.of({}, slot)); }))),
       el('div', { class: 'seg six', role: 'group', 'aria-label': 'What to change' }, SECTIONS.map(([k, name]) => el('button', { 'aria-pressed': String(k === this.section), onclick: () => { this.section = k; if (this.picked && (isGear(this.picked.art) ? 'gear' : 'symbols') !== k) this.layer = null; this.rivet = null; this.root.scrollTop = 0; this.draw(); this.mark(); } }, name))),
-      ...{ surface: () => this.#surface(d), trims: () => this.#trims(d), symbols: () => this.#symbols(d), gear: () => this.#gear(d), rivets: () => this.#rivets(d), damage: () => this.#damage(d) }[this.section](),
+      ...{ surface: () => this.#surface(d), symbols: () => this.#symbols(d), gear: () => this.#gear(d), rivets: () => this.#rivets(d), damage: () => this.#damage(d) }[this.section](),
     ];
   }
 
@@ -160,29 +147,9 @@ export class ArmourTab {
       s.pattern !== 'smooth' && block('Adjust the pattern', s.pattern === 'icon' && this.#art('Repeated symbol', s.art, (art) => set({ art })),
         !['halved', 'quartered'].includes(s.pattern) && this.slide('Size', s.size, 0.5, r1(5 * k), (size, l) => set({ size }, l)),
         this.slide('Height', s.height, -MAX_CARVE, 2, (height, l) => set({ height }, l), { step: 0.01, hint: 'Below zero carves into the armour.' }),
-        this.slide('Turn', s.rotation, -90, 90, (rotation, l) => set({ rotation }, l), { unit: '°', step: 1 }), this.slide('Gap to trim', s.margin, 0, r1(1.5 * k), (margin, l) => set({ margin }, l)),
+        this.slide('Turn', s.rotation, -90, 90, (rotation, l) => set({ rotation }, l), { unit: '°', step: 1 }), this.slide('Gap to the edge', s.margin, 0, r1(1.5 * k), (margin, l) => set({ margin }, l)),
         ['cracks', 'hammered', 'circuit', 'runes'].includes(s.pattern) && btn('Shuffle', () => set({ seed: s.seed + 1 }))),
-      block('Other panels', hint('Gives every other panel this surface and these trims, sized to suit. Their symbols, rivets and damage stay.'), btn('Copy surface and trims to all', () => this.everywhere((x, slot) => styleFor(d, k, this.designs.scale(slot), x), `Every panel now has the surface and trims of the ${SLOTS[at].label.toLowerCase()}.`))),
-    ];
-  }
-
-  #trims(d) {
-    const t = d.trims[this.trim], k = this.designs.scale(this.slot), set = (p, live) => this.setTrim(p, live), sides = this.designs.sides(this.slot), chain = t.profile === 'chain', kit = t.profile === 'kit', pieces = STAMP_DETAILS.has(t.detail);
-    const put = (list, n) => this.edit((x) => ({ ...x, edges: { ...x.edges, ...Object.fromEntries(list.map((s) => [s, n])) } })), n = (s) => (d.trims[d.edges[s] - 1]?.profile === 'none' ? 0 : d.edges[s]);
-    return [
-      block('Where', hint('A panel can have two different trims. Choose which one each side gets.'),
-        el('div', { class: 'sides' }, sides.length > 1 && [el('span', {}, el('b', {}, 'Every side')), el('div', { class: 'seg' }, ['None', 'Trim 1', 'Trim 2'].map((name, v) => el('button', { 'aria-pressed': String(sides.every((s) => d.edges[s] === v)), onclick: () => put(sides, v) }, name)))],
-          sides.map((s) => [el('span', {}, sides.length > 1 ? SIDE_NAMES[s] : 'Edge'), el('div', { class: 'seg', role: 'group', 'aria-label': SIDE_NAMES[s] }, ['None', 'Trim 1', 'Trim 2'].map((name, v) => el('button', { 'aria-pressed': String(d.edges[s] === v), onclick: () => put([s], v) }, name)))])), sides.some((s) => d.edges[s] && !n(s)) && hint('A trim with no shape stays invisible. Pick one below.')),
-      block(null, el('div', { class: 'seg', role: 'group', 'aria-label': 'Trim to change' }, [0, 1].map((i) => el('button', { 'aria-pressed': String(i === this.trim), onclick: () => { this.trim = i; this.draw(); } }, `Change trim ${i + 1}`))),
-        el('h2', {}, 'Shape'), tiles('Trim shape', t.profile, PROFILES, (profile) => set({ profile, ...((profile === 'chain') !== chain || (profile === 'kit') !== kit ? { height: profile === 'chain' ? 0.9 : 0.6 } : {}) }), (p) => trimThumb({ profile: p })),
-        kit && [hint('The trim the kit came with, line for line. Its width and decoration are part of it.'), this.slide('Height', Math.round((t.height / 0.6) * 100), 20, 250, (v, l) => set({ height: (v / 100) * 0.6 }, l), { unit: '%', step: 5, home: 100 })],
-        !kit && t.profile !== 'none' && [this.slide('Width', t.width, 0.4, r1(3 * k), (width, l) => set({ width }, l)), this.slide('Height', t.height, 0.1, 2.4, (height, l) => set({ height }, l))]),
-      !kit && !chain && t.profile !== 'none' && block('Decoration', tiles('Trim decoration', t.detail, DETAILS, (detail) => set({ detail, ...detailDefaults(detail, t.width) }), (p) => trimThumb({ detail: p })),
-        t.detail !== 'none' && [t.detail === 'icon' && this.#art('Repeated symbol', t.detailArt, (detailArt) => set({ detailArt })), this.slide('Size', t.detailSize, 0.3, r1(2.5 * k), (detailSize, l) => set({ detailSize }, l)),
-          pieces && this.slide('Spacing', t.detailGap, 0.6, r1(5 * k), (detailGap, l) => set({ detailGap }, l), { hint: 'Always spread evenly, in whole pieces.' }), this.slide('Height of decoration', t.detailHeight, -0.6, 1.5, (detailHeight, l) => set({ detailHeight }, l), { step: 0.01, hint: 'Below zero carves into the trim.' })]),
-      !kit && !chain && t.profile !== 'none' && block('Inner edge', tiles('Inner edge', t.edge, EDGES, (edge) => set({ edge }), (p) => trimThumb({ edge: p })),
-        t.edge !== 'straight' && [this.slide('Length', t.edgeSize, 0.5, r1(3 * k), (edgeSize, l) => set({ edgeSize }, l)), this.slide('Depth', t.edgeDepth, 0.1, r1(1.5 * k), (edgeDepth, l) => set({ edgeDepth }, l))]),
-      t.profile !== 'none' && block(null, btn(`Copy to trim ${2 - this.trim}`, () => this.edit((x) => ({ ...x, trims: [x.trims[this.trim], x.trims[this.trim]] })))),
+      block('Other panels', hint('Gives every other panel this surface, sized to suit. Their symbols, rivets and damage stay.'), btn('Copy this surface to all', () => this.everywhere((x, slot) => styleFor(d, k, this.designs.scale(slot), x), `Every panel now has the surface and trims of the ${SLOTS[at].label.toLowerCase()}.`))),
     ];
   }
 
@@ -240,19 +207,18 @@ export class ArmourTab {
   }
 
   #rivets(d) {
-    const kit = this.designs.head(this.slot).rivets, n = this.newRivet(), cur = this.rivet !== null && d.rivets[this.rivet], v = cur || n, k = this.designs.scale(this.slot);
+    const n = this.newRivet(), cur = this.rivet !== null && d.rivets[this.rivet], v = cur || n, k = this.designs.scale(this.slot);
     const set = (p, l) => { this.rivetSize = { r: v.r, h: v.h, ...this.rivetSize, ...p }; if (cur) this.edit((x) => ({ ...x, rivets: x.rivets.map((r, i) => (i === this.rivet ? { ...r, ...p } : r)) }), l); };
     const done = () => { if (cur) this.settle(); };
     return [block(`${d.rivets.length || 'No'} rivet${d.rivets.length === 1 ? '' : 's'}`, hint('Click the armour to add a rivet. Drag one to move it, or click it and press Delete.'),
       slider({ id: 'riv-r', label: cur ? 'Size of this rivet' : 'Size of new rivets', min: 0.2, max: r1(1.5 * k), value: v.r, unit: 'mm', step: 0.02, home: n.r }, (r) => set({ r }, true), done).node, slider({ id: 'riv-h', label: cur ? 'Height of this rivet' : 'Height of new rivets', min: 0.1, max: 2, value: v.h, unit: 'mm', step: 0.02, home: n.h }, (h) => set({ h }, true), done).node,
-      el('div', { class: 'row' }, cur && btn('Remove this rivet', () => this.key('delete')), d.rivets.length > 0 && btn('Use this size for all', () => this.edit((x) => ({ ...x, rivets: x.rivets.map((r) => ({ ...r, r: v.r, h: v.h })) }))), kit.length > 0 && btn('Kit rivets', () => { this.rivet = null; this.edit((x) => ({ ...x, rivets: kit.map((r) => ({ ...r })) })); }), d.rivets.length > 0 && btn('Remove all', () => { this.rivet = null; this.edit((x) => ({ ...x, rivets: [] })); }))),
-    block('Rows of rivets', hint('For an even row along an edge, use a trim with rivets as its decoration.'), btn('Go to trims', () => { this.section = 'trims'; this.draw(); }))];
+      el('div', { class: 'row' }, cur && btn('Remove this rivet', () => this.key('delete')), d.rivets.length > 0 && btn('Use this size for all', () => this.edit((x) => ({ ...x, rivets: x.rivets.map((r) => ({ ...r, r: v.r, h: v.h })) }))), d.rivets.length > 0 && btn('Remove all', () => { this.rivet = null; this.edit((x) => ({ ...x, rivets: [] })); })))];
   }
 
   #damage(d) {
     const s = d.surface, set = (p, l) => this.surface(p, l), count = (label, key, max) => this.slide(label, s[key], 0, max, (v, l) => set({ [key]: v }, l), { unit: '', step: 1 });
-    return [block('Battle damage', count('Scratches', 'scratches', 60), count('Dents', 'dents', 20), count('Bullet hits', 'bullets', 15), count('Chipped trim', 'chips', 40), this.slide('Depth', s.wearDepth, 0.05, MAX_CARVE, (wearDepth, l) => set({ wearDepth }, l), { step: 0.01, home: 0.35 }),
-      el('div', { class: 'row' }, btn('Shuffle the damage', () => set({ seed: s.seed + 1 })), btn('Repair it', () => set({ scratches: 0, dents: 0, bullets: 0, chips: 0 })))),
+    return [block('Battle damage', count('Scratches', 'scratches', 60), count('Dents', 'dents', 20), count('Bullet hits', 'bullets', 15), this.slide('Depth', s.wearDepth, 0.05, MAX_CARVE, (wearDepth, l) => set({ wearDepth }, l), { step: 0.01, home: 0.35 }),
+      el('div', { class: 'row' }, btn('Shuffle the damage', () => set({ seed: s.seed + 1 })), btn('Repair it', () => set({ scratches: 0, dents: 0, bullets: 0 })))),
     block('Other panels', hint('Each panel gets its own scatter.'), btn('Damage every panel like this', () => this.everywhere((x, slot) => { const y = wearFor(d, x); return { ...y, surface: { ...y.surface, seed: SLOT_IDS.indexOf(slot) + 1 } }; }, 'Every panel now has this much damage.')))];
   }
 }

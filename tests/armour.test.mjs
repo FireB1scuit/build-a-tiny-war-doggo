@@ -14,6 +14,7 @@ import { unpackGear } from '../src/art/gearfile.js';
 import { GEAR, gearInfo } from '../src/art/gear.js';
 import { ART_PX, makeField, MASK_N } from '../src/armour/relief.js';
 
+/** Every slot with a shape of its own. */
 const ONE_EACH = [...new Map(SLOT_IDS.map((s) => [SLOTS[s].panel, s])).values()], plain = (slot) => designs.of({}, slot);
 /** Every edge is shared by two triangles facing the same way round. */
 function openEdges({ indices: I }) { const e = new Map(); for (let t = 0; t < I.length; t += 3) for (let k = 0; k < 3; k++) { const a = I[t + k], b = I[t + ((k + 1) % 3)], q = a < b ? a * 4194304 + b : b * 4194304 + a; e.set(q, (e.get(q) ?? 0) + (a < b ? 1 : -1)); } return [...e.values()].filter((v) => v).length; }
@@ -26,18 +27,23 @@ test('every panel is a closed solid, plain and with the kit decoration', async (
   sound(await surface('shinR', designs.kit('shinR', 'shinEagle'), { quality: 'draft', mirrored: true }), 'eagle shin');
 });
 
-test('the kit decoration stands where it stood: higher than the plain plate, and only there', async () => {
-  for (const [slot, name] of [['shinL', 'shin/cross'], ['pelvis', 'groin/cog'], ['carapace', 'carapace/eagle'], ['thighL', 'thigh/fleur'], ['toeMidL', 'toeMid/sword']]) {
-    const [a] = await surface(slot, plain(slot)), [b] = await surface(slot, designs.kit(slot), { quality: 'draft' }); assert.ok(massOf(b)[0] > massOf(a)[0] * 1.02, `${slot} gained nothing`);
-    const d = designs.kit(slot), { u, v } = index[SLOTS[slot].panel].pieces.find((q) => `${SLOTS[slot].panel}/${q.id}` === name), s = d.symbols.find((x) => x.art.name === name); assert.deepEqual([s.x, s.y], [u, v]);
+test('the kit decoration is the original sculpt, where it stood, and can be moved, turned, scaled and mirrored', async () => {
+  for (const slot of ONE_EACH) {
+    const { panel } = await store.load(SLOTS[slot].panel), d = designs.kit(slot), parts = await surface(slot, d, { quality: 'draft' }); assert.equal(parts.length, 1 + d.symbols.length);
+    for (const s of d.symbols) {
+      const q = index[SLOTS[slot].panel].pieces.find((p) => `${SLOTS[slot].panel}/${p.id}` === s.art.name), m = parts.find((p) => p.id === s.id), [x, y] = [s.x, s.y]; assert.deepEqual([x, y], [q.u, q.v]);
+      const box = [Infinity, -Infinity, Infinity, -Infinity], tall = []; for (let i = 0; i < m.positions.length; i += 3) { const [u, v, r] = panel.F.to(...m.positions.subarray(i, i + 3)); box[0] = Math.min(box[0], u); box[1] = Math.max(box[1], u); box[2] = Math.min(box[2], v); box[3] = Math.max(box[3], v); tall.push(r - panel.radius(u, v)); }
+      assert.ok(Math.max(...[0, 1].map((k) => Math.abs(box[k] - x))) < q.w * q.step * 0.5 + 1.5 && Math.max(...[2, 3].map((k) => Math.abs(box[k] - y))) < q.t * q.step * 0.5 + 1.5, `${s.art.name} lies elsewhere`); assert.ok(Math.max(...tall) > 0.3, `${s.art.name} is under the plate`);
+    }
+    if (!d.symbols.length) continue; const moved = { ...d, symbols: d.symbols.map((s) => ({ ...s, x: s.x + 1, y: s.y - 2, rotation: 40, size: s.size * 0.7, height: 0.5, flip: true })) }; sound(await surface(slot, moved, { quality: 'draft', mirrored: true }), `${slot} moved`);
   }
 });
 
 test('a busy design on every panel stays closed, and reaches no deeper than the plain plate', async () => {
-  const fields = new Map([['icon:x', disc], ...await gear('honour-skull', 'run-chain', 'anchor')]), styles = [['scales', 'bevel', 'rivets', 'teeth'], ['cracks', 'stepped', 'hazard', 'scallop'], ['studs', 'chain', 'none', 'straight'], ['hex', 'double', 'icon', 'crenel'], ['icon', 'channel', 'meander', 'straight']];
+  const fields = new Map([['icon:x', disc], ...await gear('honour-skull', 'run-chain', 'anchor')]), patterns = ['scales', 'cracks', 'studs', 'hex', 'icon'];
   for (const [i, slot] of ONE_EACH.entries()) {
-    const base = plain(slot), k = designs.scale(slot), [a, b, c, d] = designs.box(slot), [pattern, profile, detail, edge] = styles[i % styles.length], icon = { kind: 'icon', name: 'x' }, at = { x: (a + b) / 2, y: (c + d) / 2 };
-    const design = { ...base, surface: { ...base.surface, pattern, art: icon, height: i % 2 ? -3 : 0.4, scratches: 12, dents: 4, bullets: 3, chips: 6, wearDepth: MAX_CARVE }, edges: { top: 1, bottom: 2, left: 1, right: 2, inner: 1 }, trims: [{ ...base.trims[0], profile, detail, edge, detailArt: icon }, { ...base.trims[1], profile: 'kit' }], rivets: [{ u: at.x + 2, v: at.y, r: 0.5, h: 0.4 }],
+    const base = plain(slot), k = designs.scale(slot), [a, b, c, d] = designs.box(slot), pattern = patterns[i % patterns.length], icon = { kind: 'icon', name: 'x' }, at = { x: (a + b) / 2, y: (c + d) / 2 };
+    const design = { ...base, surface: { ...base.surface, pattern, art: icon, height: i % 2 ? -3 : 0.4, scratches: 12, dents: 4, bullets: 3, wearDepth: MAX_CARVE }, rivets: [{ u: at.x + 2, v: at.y, r: 0.5, h: 0.4 }],
       symbols: [newSymbol(icon, { ...at, size: Math.min(b - a, d - c) / 2, relief: 'chisel', plate: 'shield' }), newGear({ kind: 'gear', name: 'honour-skull' }, k, at), newGear({ kind: 'gear', name: 'run-chain' }, k, at)] };
     const parts = await surface(slot, design, { quality: 'draft', fields, mirrored: !!(i % 2) }); sound(parts, slot); assert.ok(parts.length >= 2, `${slot} has no accessories`);
     const { panel } = await store.load(SLOTS[slot].panel), deep = (P) => { let low = 0; for (let q = 0; q < P.length; q += 3) { const [u, v, r] = panel.F.to(P[q], P[q + 1], P[q + 2]); low = Math.min(low, r - panel.radius(u, v)); } return low; };
@@ -47,7 +53,7 @@ test('a busy design on every panel stays closed, and reaches no deeper than the 
 
 test('designs survive saving and links, and a whole kit original still fits in a link', () => {
   const kit = designs.kitAll({ shinR: 'shinEagle' }), tidy = (d) => JSON.stringify(d, (k, v) => (k === 'id' ? undefined : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
-  for (const brief of [false, true]) { const back = designs.unpack(JSON.parse(JSON.stringify(designs.pack(kit, brief)))); for (const s of SLOT_IDS) assert.equal(tidy(back[s]), tidy(kit[s]), s); }
+  for (const brief of [false, true]) { const back = designs.unpack(JSON.parse(JSON.stringify(designs.pack(kit, brief)))); for (const s of SLOT_IDS) assert.equal(tidy(designs.of(back, s)), tidy(kit[s]), s); }
   assert.ok(deflateSync(new TextEncoder().encode(JSON.stringify(designs.pack(kit, true)))).length < 1500); assert.deepEqual(designs.pack({}), {});
   const again = designs.unpack(designs.pack(kit, true)); assert.deepEqual(designs.pack(again, true), designs.pack(kit, true)); assert.ok(alike(designs.across('thighL', again.thighL), again.thighR)); // matching sides stay matched
   const odd = designs.unpack({ shinL: { surface: { size: 'big', pattern: 7 }, trims: 3, rivets: [[1, 2], 'x', [1, 2, 0.5, 0.3]], symbols: [null, { art: { kind: 'kit', name: 'no/such' } }, { art: { kind: 'icon', name: 'wolf-head' }, x: NaN }] }, nowhere: {} });

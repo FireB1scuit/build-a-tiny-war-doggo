@@ -234,8 +234,8 @@ function finish(m, dir) {
     const got = []; bits = bits.flatMap((b) => { const piece = b.intersect(tool); if (!(piece.volume() > 1e-3)) return [b]; got.push(...piece.decompose().filter((p) => p.volume() > 0.01)); return b.subtract(tool).decompose().filter((p) => p.volume() > 0.01); });
     if (!got.length) throw new Error(`nothing to cut off ${id}`); off.set(f.kind, [...(off.get(f.kind) ?? []), merged(got.map(pieces))]);
   }
-  if (panelsOf(id).length) bits = cutPanels(id, bits, solids, dir);
-  return [{ id, ...merged(bits.map(pieces)) }, ...[...off].map(([kind, list]) => ({ id: `${id}~${kind}`, ...merged(list), anchors: boxesOf(list) }))];
+  let paint; if (panelsOf(id).length) { const c = cutPanels(id, bits, solids, dir); bits = c.bits; paint = { body: merged(c.body.map(pieces)), trim: merged(c.trim.map(pieces)) }; }
+  return [{ id, paint, ...merged(bits.map(pieces)) }, ...[...off].map(([kind, list]) => ({ id: `${id}~${kind}`, ...merged(list), anchors: boxesOf(list) }))];
 }
 function shellList({ verts, idx }) {
   const root = Uint32Array.from({ length: verts.length / 3 }, (_, i) => i), find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; }, out = new Map();
@@ -244,7 +244,7 @@ function shellList({ verts, idx }) {
   return [...out.values()].map((v) => ({ verts: v }));
 }
 
-function pack({ id, verts, idx, anchors }, source) {
+function pack({ id, verts, idx, anchors, paint }, source) {
   if (!verts.length || verts.some(Number.isNaN)) throw new Error(`${id}: bad mesh`);
   const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
   for (let i = 0; i < verts.length; i++) { min[i % 3] = Math.min(min[i % 3], verts[i]); max[i % 3] = Math.max(max[i % 3], verts[i]); }
@@ -252,7 +252,13 @@ function pack({ id, verts, idx, anchors }, source) {
   const scale = Math.max(...min.map((m, k) => max[k] - m)) / 2 / 32767;
   const simple = (error) => MeshoptSimplifier.simplify(idx, verts, 3, 0, error, ['ErrorAbsolute'])[0];
   const print = simple(PRINT_ERROR), mass = massOf(verts, print, min, max);
-  return { id, source, sourceTriangles: idx.length / 3, centre, scale, min, max, mass, anchors, print: encode(verts, print, centre, scale), preview: encode(verts, simple(PREVIEW_ERROR), centre, scale) };
+  return { id, source, sourceTriangles: idx.length / 3, centre, scale, min, max, mass, anchors, print: encode(verts, print, centre, scale), ...screen(paint, () => encode(verts, simple(PREVIEW_ERROR), centre, scale), centre, scale) };
+}
+
+/** The light mesh for the screen; where a part has trims they come separately, so they can have their own paint. */
+function screen(paint, whole, centre, scale) {
+  if (!paint?.trim.idx.length) return { preview: whole() };
+  const [preview, trim] = [paint.body, paint.trim].map(({ verts, idx }) => encode(verts, MeshoptSimplifier.simplify(idx, verts, 3, 0, PREVIEW_ERROR / 2, ['ErrorAbsolute'])[0], centre, scale)); return { preview, trim };
 }
 
 if (!isMainThread) {
@@ -276,6 +282,7 @@ if (!isMainThread) {
     const desc = (m, at) => ({ offset: at, vbytes: m.vb.length, ibytes: m.ib.length, vertices: m.vertices, indices: m.indices });
     manifest[r.id] = { source: r.source, sourceTriangles: r.sourceTriangles, centre: r.centre, scale: r.scale, min: r.min, max: r.max, mass: r.mass, anchors: r.anchors, print: desc(r.print, 0), preview: desc(r.preview, offset) };
     chunks.push(r.preview.vb, r.preview.ib); offset += r.preview.vb.length + r.preview.ib.length;
+    if (r.trim) { manifest[r.id].trim = desc(r.trim, offset); chunks.push(r.trim.vb, r.trim.ib); offset += r.trim.vb.length + r.trim.ib.length; }
     console.log(r.id.padEnd(28), String(r.sourceTriangles).padStart(8), '→ print', String(r.print.indices / 3).padStart(7), `${((r.print.vb.length + r.print.ib.length) / 1e6).toFixed(2)}MB`, ' preview', r.preview.indices / 3);
   }
   for (const f of was) if (f.endsWith('.bin') && f !== 'preview.bin' && !manifest[f.slice(0, -4)]) { unlinkSync(join(out, f)); console.log('removed', f); } // from parts that no longer exist

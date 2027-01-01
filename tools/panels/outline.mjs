@@ -19,11 +19,11 @@ function thin(L, tol) { // Douglas-Peucker on a loop
   let o = 0; L.forEach((p, i) => { if (Math.hypot(p[0] - L[0][0], p[1] - L[0][1]) > Math.hypot(L[o][0] - L[0][0], L[o][1] - L[0][1])) o = i; }); keep[0] = keep[o] = 1; far(0, o); far(o, L.length); return L.filter((_, i) => keep[i]);
 }
 /** dom: mask of the panel. Returns { loops, runs } in the panel's (u, v). look: mm either side of a point its corner is judged over. */
-export function outline(def, { dom, nu, nv, step }, { look = 1.1, turn = 33, tol = 0.03 } = {}) {
+export function outline(def, { dom, nu, nv, step }, { look = 1.1, turn = 33, tol = 0.03, all = false } = {}) {
   const out = distanceTo(dom, nu, nv), inn = distanceTo(Uint8Array.from(dom, (d) => !d), nu, nv); let f = Float32Array.from(dom, (_, i) => inn[i] - out[i] + (dom[i] ? -0.5 : 0.5));
   for (let pass = 0; pass < 2; pass++) { const g = f.slice(); for (let y = 1; y < nv - 1; y++) for (let x = 1; x < nu - 1; x++) { const i = y * nu + x; g[i] = (4 * f[i] + 2 * (f[i - 1] + f[i + 1] + f[i - nu] + f[i + nu]) + f[i - nu - 1] + f[i - nu + 1] + f[i + nu - 1] + f[i + nu + 1]) / 16; } f = g; }
   for (let x = 0; x < nu; x++) f[x] = f[(nv - 1) * nu + x] = -1; for (let y = 0; y < nv; y++) f[y * nu] = f[y * nu + nu - 1] = -1;
-  const loops = trace(f, nu, nv).filter((L) => Math.abs(area(L)) * step * step > 0.4).sort((a, b) => area(b) - area(a)).filter((L, i) => i === 0 || area(L) < 0).map((L) => thin(L, tol / step)), runs = [];
+  const loops = trace(f, nu, nv).filter((L) => Math.abs(area(L)) * step * step > 0.4).sort((a, b) => area(b) - area(a)).filter((L, i) => i === 0 || all || area(L) < 0).map((L) => thin(L, tol / step)), runs = [];
   loops.forEach((L, loop) => {
     const n = L.length, seg = L.map((p, i) => Math.hypot(L[(i + 1) % n][0] - p[0], L[(i + 1) % n][1] - p[1]) * step), walk = (i, d, way) => { let k = i, left = d; for (let c = 0; c < n; c++) { const l = way > 0 ? seg[k] : seg[(k + n - 1) % n], q = (k + way + n) % n; if (l >= left) { const t = left / l; return [L[k][0] + (L[q][0] - L[k][0]) * t, L[k][1] + (L[q][1] - L[k][1]) * t]; } left -= l; k = q; } return L[i]; };
     const bend = L.map((p, i) => { const a = walk(i, look, -1), b = walk(i, look, 1); let t = Math.atan2(b[1] - p[1], b[0] - p[0]) - Math.atan2(p[1] - a[1], p[0] - a[0]); t = ((t + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; return Math.abs((t * 180) / Math.PI); });

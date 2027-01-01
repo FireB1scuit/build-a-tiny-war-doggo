@@ -1,5 +1,5 @@
 // Small lit pictures of what a button makes, drawn from the same formulas as the armour itself.
-import { chainAt, chainPeriod, cov, detailAt, detailPeriod, edgeAt, lattice, patternAt, profileAt, stamp, STAMPED, STAMP_DETAILS } from '../armour/patterns.js';
+import { cov, lattice, patternAt, stamp, STAMPED } from '../armour/patterns.js';
 import { el } from './dom.js';
 
 const made = new Map();
@@ -27,17 +27,7 @@ export function patternThumb(kind) {
     return patternAt(kind, x, layout ? y : y + 6.1, 1.4, 0.09, 3) * 0.26;
   });
 }
-export function trimThumb({ profile = 'flat', edge = 'straight', detail = 'none' }) {
-  const w = 1.5, height = 0.32;
-  return relief(`t-${profile}-${edge}-${detail}`, 72, 40, 5.4, (x, y) => {
-    const t = y + 1.15; if (t < 0) return -0.5; // distance up from the panel's edge
-    if (profile === 'kit') { const c = cov(1.5 - t, 0.09), s = Math.round(x / 1.8) * 1.8; return 0.3 * c - 0.14 * cov(0.2 - Math.abs(t - 1.05), 0.09) + 0.3 * stamp('rivets', x - s, t - 0.45, 0.24, 0.08); }
-    const lim = w + (edge === 'straight' ? 0 : 0.55 * edgeAt(edge, x, 1.1)), c = cov(lim - t, 0.09);
-    let v = profile === 'none' ? 0 : profile === 'chain' ? 0.5 * chainAt(x, t - w / 2, w, chainPeriod(w)) : height * profileAt(profile, t / lim, w, 0.09) * c;
-    if (STAMP_DETAILS.has(detail)) { const s = Math.round(x / 1.5) * 1.5; v += 0.34 * (detail === 'icon' ? star(x - s, t - w / 2, 0.6) : stamp(detail, x - s, t - w / 2, 0.44, 0.08)); } else if (detail !== 'none') v += 0.26 * detailAt(detail, x, t - w / 2, w, 1 * (detailPeriod(detail, 1) > 1.8 ? 0.85 : 1), 0.08) * c;
-    return v;
-  });
-}
+
 /** A piece of the original kit, lit, from its height map. */
 export async function kitThumb(store, name) {
   const key = `k-${name}`; if (made.has(key)) return made.get(key);

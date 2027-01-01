@@ -4,6 +4,10 @@ import { measure, stepOf } from './panel.mjs';
 import { distanceTo, flood, open, paint, plateAt } from './fit.mjs';
 import { outline } from './outline.mjs';
 
+/** Decoration is followed this far under trims that are solids of their own, and the open plate this far (mm). */
+export const TUCK = 1.1, HIDE = 1.3;
+export const iconArea = (M, poly) => { const m = paint(M.def, M, [poly]); return M.under ? m.map((x, i) => (x && M.under[i] < TUCK ? 1 : 0)) : m; };
+
 const done = new Map();
 export function measured(id, dir) { if (!done.has(id)) done.set(id, TWINS[id] ? measure(twin(id), dir, { step: stepOf(PANELS[TWINS[id].like]), base: measured(TWINS[id].like, dir) }) : measure(PANELS[id], dir)); return done.get(id); }
 
@@ -19,7 +23,7 @@ export function extract(id, dir) {
   // heights just outside the outline carry on, so nothing fades out at the edge
   const spread = (f, on, px) => { let ring = []; const known = Uint8Array.from(on); for (let i = 0; i < N; i++) if (on[i]) ring.push(i); for (let k = 0; k < px; k++) { const next = []; for (const i of ring) for (const q of [i - 1, i + 1, i - nu, i + nu]) if (q >= 0 && q < N && !known[q]) { known[q] = 1; f[q] = f[i]; next.push(q); } ring = next; } return f; };
   const inside = distanceTo(Uint8Array.from(dom, (d) => !d), nu, nv), cleanIn = Uint8Array.from(dom, (d, i) => d && inside[i] * step > 0.12 && P.h[i] === P.h[i]), rim = Math.ceil(0.9 / step); spread(h, cleanIn, rim);
-  const icons = ICONS[id] ?? [], mask = icons.map(([, , poly]) => paint(def, P, [poly])), inIcon = new Uint8Array(N); for (const m of mask) for (let i = 0; i < N; i++) if (m[i]) inIcon[i] = 1;
+  const icons = ICONS[id] ?? [], mask = icons.map(([, , poly]) => iconArea(P, poly)), inIcon = new Uint8Array(N); for (const m of mask) for (let i = 0; i < N; i++) if (m[i]) inIcon[i] = 1;
   const base = TWINS[id] && extract(TWINS[id].like, dir);
   // rivets: small round bumps
   const rivets = [], flat = h.slice();
