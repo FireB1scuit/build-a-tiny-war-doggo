@@ -29,16 +29,16 @@ const changed = (o, base) => Object.fromEntries(Object.entries(o).filter(([k, v]
 /** brief: for links, which leave out what can be made again. */
 function pack(brief) {
   const p = {}; for (const [k, v] of Object.entries(state.pose)) if (Math.abs(v) > 0.05) p[k] = Math.round(v * 10) / 10;
-  return { v: 2, b: changed(state.build, defaultBuild()), p, c: state.cuts, s: state.scale, k: changed(state.colours, PALETTE), a: designs.pack(state.armour, brief) };
+  return { v: 3, b: changed(state.build, defaultBuild()), p, c: state.cuts, s: state.scale, k: changed(state.colours, PALETTE), a: designs.pack(state.armour, brief) };
 }
 /** linked: from a copied link, so it should look just as it did when it was copied. */
 function unpack(d, linked) {
-  const base = defaultBuild(), b = { ...base }, old = d.v !== 2 && linked; // from before armour could be changed: every robot had the kit's own
+  const base = defaultBuild(), b = { ...base }, old = !(d.v >= 2) && linked; // from before armour could be changed: every robot had the kit's own
   for (const k of Object.keys(base)) if (typeof d.b?.[k] === typeof base[k]) b[k] = d.b[k];
   for (const s of ['L', 'R']) if (!WEAPONS[b[`weapon${s}`]]) b[`weapon${s}`] = base[`weapon${s}`];
   for (const k of Object.keys(SPOTS)) if (!spotOk(b[k])) b[k] = 'none'; if (old) Object.assign(b, kitSpots());
   const shin = (s, or) => ((d.b?.[`shin${s}`] ?? or) === 'eagle' ? 'shinEagle' : 'shin');
-  state.armour = old ? designs.kitAll({ shinL: shin('L', 'plain'), shinR: shin('R', 'eagle') }) : designs.unpack(d.a);
+  state.armour = old ? designs.kitAll({ shinL: shin('L', 'plain'), shinR: shin('R', 'eagle') }) : designs.unpack(d.a, !(d.v >= 3));
   state.build = b; state.pose = restPose();
   for (const j of JOINTS) if (Number.isFinite(d.p?.[j.id])) state.pose[j.id] = clampJoint(j.id, d.p[j.id], b);
   state.pose = fitAnkles(state.pose, b);
@@ -199,7 +199,7 @@ function drawBuild() {
     block('Save your robot', el('p', { class: 'hint' }, 'It is kept in this browser by itself. A file is a backup, and carries any pictures and models you added.'), el('div', { class: 'row' }, btn('Save to a file', saveFile), btn('Open a file', openFile))),
   ]);
 }
-const COLOURS = [['armour', 'Armour'], ['trim', 'Trim'], ['symbol', 'Symbols'], ['detail', 'Rivets'], ['pattern', 'Pattern'], ['weapon', 'Weapons'], ['frame', 'Frame'], ['metal', 'Metal']];
+const COLOURS = [['armour', 'Armour'], ['trim', 'Trim'], ['symbol', 'Symbols'], ['pattern', 'Pattern'], ['weapon', 'Weapons'], ['frame', 'Frame'], ['metal', 'Metal']];
 const colourBlock = () => block('Preview colours', el('p', { class: 'hint' }, 'Only for planning your paint job. They are not part of the download.'),
   el('div', { class: 'colours' }, COLOURS.map(([k, label]) => el('label', {}, label, el('input', { type: 'color', value: state.colours[k], oninput: (e) => { state.colours[k] = e.target.value; paint(); }, onchange: commit })))));
 function paint() { for (const k of Object.keys(PALETTE)) view.materials[k].color.set(state.colours[k]); stage.invalidate(); }

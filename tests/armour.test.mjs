@@ -5,7 +5,8 @@ import { deflateSync } from 'fflate';
 import { designs, index, store, surface } from '../tools/node-panels.mjs';
 import { manifest } from '../tools/node-meshes.mjs';
 import { alike, mirrorDesign, SLOT_IDS, SLOTS, spotOk } from '../src/armour/designs.js';
-import { artKey, newGear, newSymbol } from '../src/armour/design.js';
+import { artKey, countOn, newGear, newSymbol, SURFACE } from '../src/armour/design.js';
+import { computeHeights } from '../src/armour/heights.js';
 import { MAX_CARVE } from '../src/armour/panel.js';
 import { display, joined, massOf, spotParts } from '../src/armour/jobs.js';
 import { ornament, ornamentsOn, SPOTS } from '../src/armour/slots.js';
@@ -43,7 +44,7 @@ test('a busy design on every panel stays closed, and reaches no deeper than the 
   const fields = new Map([['icon:x', disc], ...await gear('honour-skull', 'run-chain', 'anchor')]), patterns = ['scales', 'cracks', 'studs', 'hex', 'icon'];
   for (const [i, slot] of ONE_EACH.entries()) {
     const base = plain(slot), k = designs.scale(slot), [a, b, c, d] = designs.box(slot), pattern = patterns[i % patterns.length], icon = { kind: 'icon', name: 'x' }, at = { x: (a + b) / 2, y: (c + d) / 2 };
-    const design = { ...base, surface: { ...base.surface, pattern, art: icon, height: i % 2 ? -3 : 0.4, scratches: 12, dents: 4, bullets: 3, wearDepth: MAX_CARVE }, rivets: [{ u: at.x + 2, v: at.y, r: 0.5, h: 0.4 }],
+    const design = { ...base, surface: { ...base.surface, pattern, art: icon, height: i % 2 ? -3 : 0.4, size: 3, scratches: 2, dents: 1, bullets: 1, wearDepth: MAX_CARVE },
       symbols: [newSymbol(icon, { ...at, size: Math.min(b - a, d - c) / 2, relief: 'chisel', plate: 'shield' }), newGear({ kind: 'gear', name: 'honour-skull' }, k, at), newGear({ kind: 'gear', name: 'run-chain' }, k, at)] };
     const parts = await surface(slot, design, { quality: 'draft', fields, mirrored: !!(i % 2) }); sound(parts, slot); assert.ok(parts.length >= 2, `${slot} has no accessories`);
     const { panel } = await store.load(SLOTS[slot].panel), deep = (P) => { let low = 0; for (let q = 0; q < P.length; q += 3) { const [u, v, r] = panel.F.to(P[q], P[q + 1], P[q + 2]); low = Math.min(low, r - panel.radius(u, v)); } return low; };
@@ -56,12 +57,24 @@ test('designs survive saving and links, and a whole kit original still fits in a
   for (const brief of [false, true]) { const back = designs.unpack(JSON.parse(JSON.stringify(designs.pack(kit, brief)))); for (const s of SLOT_IDS) assert.equal(tidy(designs.of(back, s)), tidy(kit[s]), s); }
   assert.ok(deflateSync(new TextEncoder().encode(JSON.stringify(designs.pack(kit, true)))).length < 1500); assert.deepEqual(designs.pack({}), {});
   const again = designs.unpack(designs.pack(kit, true)); assert.deepEqual(designs.pack(again, true), designs.pack(kit, true)); assert.ok(alike(designs.across('thighL', again.thighL), again.thighR)); // matching sides stay matched
-  const odd = designs.unpack({ shinL: { surface: { size: 'big', pattern: 7 }, trims: 3, rivets: [[1, 2], 'x', [1, 2, 0.5, 0.3]], symbols: [null, { art: { kind: 'kit', name: 'no/such' } }, { art: { kind: 'icon', name: 'wolf-head' }, x: NaN }] }, nowhere: {} });
-  assert.deepEqual(Object.keys(odd), ['shinL']); assert.equal(odd.shinL.surface.size, plain('shinL').surface.size); assert.equal(odd.shinL.rivets.length, 1); assert.equal(odd.shinL.symbols.length, 1); assert.equal(odd.shinL.symbols[0].x, 0);
+  const odd = designs.unpack({ shinL: { surface: { size: 'big', pattern: 7 }, trims: 3, rivets: [[1, 2, 0.5, 0.3]], symbols: [null, { art: { kind: 'kit', name: 'no/such' } }, { art: { kind: 'icon', name: 'wolf-head' }, x: NaN }] }, nowhere: {} });
+  assert.deepEqual(Object.keys(odd), ['shinL']); assert.equal(odd.shinL.surface.size, plain('shinL').surface.size); assert.deepEqual(Object.keys(odd.shinL), ['surface', 'symbols']); assert.equal(odd.shinL.symbols.length, 1); assert.equal(odd.shinL.symbols[0].x, 0);
+});
+
+test('every panel starts from the same pattern size, and damage goes by area', async () => {
+  for (const slot of SLOT_IDS) assert.deepEqual([plain(slot).surface.size, plain(slot).surface.height, plain(slot).surface.margin], [5, 1.5, 0]); assert.equal(countOn(0, 9000), 0); assert.equal(countOn(0.1, 200), 1); assert.equal(countOn(0.5, 9000), 45);
+  const share = async (slot, p) => { const { panel } = await store.load(SLOTS[slot].panel), g = panel.grid(0.3), { h } = computeHeights({ ...plain(slot), surface: { ...SURFACE, ...p } }, panel, g, () => null); let hit = 0, all = 0; for (let i = 0; i < h.length; i++) if (g.d[i] > 1) { const q = g.mu[i] * g.mv[i]; all += q; if (h[i] < -0.02) hit += q; } return { share: hit / all, panel }; };
+  const big = await share('carapace', { dents: 1 }), toe = await share('toeMidL', { dents: 1 }), wide = await share('carapace', { dents: 1, dentSize: 8 });
+  assert.ok(big.panel.extent.area > 12 * toe.panel.extent.area); assert.ok(toe.share > big.share / 3 && toe.share < big.share * 3, `${toe.share} of a toe and ${big.share} of the carapace`); assert.ok(wide.share > 2 * big.share, 'size makes no difference');
+});
+
+test('robots saved before damage went by area still look much the same', () => {
+  const k = designs.scale('carapace'), d = designs.unpack({ carapace: { surface: { pattern: 'hex', scratches: 53, rotation: 15 } }, shinL: { surface: { dents: 5 } } }, true), c = d.carapace.surface;
+  assert.ok(Math.abs(c.size - 1.4 * k) < 0.03 && c.height === 0.3 && c.margin > 0.5 && c.rotation === 15 && c.scratches > 0.3 && c.scratches < 0.8, JSON.stringify(c)); assert.ok(d.shinL.surface.size === 5 && d.shinL.surface.dents > 0);
 });
 
 test('left and right panels match', () => {
-  const d = { ...plain('cheekL'), rivets: [{ u: 2, v: 3, r: 1, h: 1 }] }; assert.equal(designs.across('cheekL', d).rivets[0].u, -2); assert.equal(designs.across('shinL', d), d); assert.equal(JSON.stringify(mirrorDesign(mirrorDesign(designs.kit('cheekL')))), JSON.stringify(designs.kit('cheekL')));
+  const d = { ...plain('cheekL'), symbols: [newSymbol({ kind: 'icon', name: 'x' }, { x: 2 })] }; assert.equal(designs.across('cheekL', d).symbols[0].x, -2); assert.equal(designs.across('shinL', d), d); assert.equal(JSON.stringify(mirrorDesign(mirrorDesign(designs.kit('cheekL')))), JSON.stringify(designs.kit('cheekL')));
   const robot = assemble({ ...defaultBuild(), weaponL: 'volkite', weaponR: 'volkite' }, restPose()); assert.deepEqual(robot.parts.filter((p) => p.slot).map((p) => p.slot).sort(), [...SLOT_IDS].sort());
 });
 

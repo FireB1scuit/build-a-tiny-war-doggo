@@ -56,7 +56,7 @@ export function massOf({ positions: P, indices: I }) {
 const NEEDLE = 0.04;
 /**
  * All solids as one mesh for the screen: smooth shading except across sharp edges, and paint for every point.
- * zone: weights of trim, symbol, detail and pattern. piece: an accessory's own colour (and 255 where there is one).
+ * zone: weights of trim, symbol and pattern, and a spare. piece: an accessory's own colour (and 255 where there is one).
  * groups: [{ id, start, count }], which accessory each stretch of `index` belongs to (null: the panel itself).
  */
 export function display(parts, crease = Math.cos(Math.PI / 4.5)) {
@@ -81,7 +81,7 @@ export function display(parts, crease = Math.cos(Math.PI / 4.5)) {
         let hit = made.find((m) => m.x === x && m.y === y && m.z === z);
         if (!hit) {
           hit = { x, y, z, at: P.length / 3 }; made.push(hit); P.push(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); N.push(x, y, z, 0);
-          const w = v * STRIDE, mat = Math.round(W[w + STRIDE - 1]), c = RGB[mat] ?? RGB[2]; for (let k = 0; k < 4; k++) Z.push(W[w + k] * 255); C.push(c[0], c[1], c[2], mat ? 255 : 0);
+          const w = v * STRIDE, mat = Math.round(W[w + STRIDE - 1]), c = RGB[mat] ?? RGB[2]; for (let k = 0; k < 4; k++) Z.push(k < STRIDE - 1 ? W[w + k] * 255 : 0); C.push(c[0], c[1], c[2], mat ? 255 : 0);
         }
         out[i] = hit.at;
       }

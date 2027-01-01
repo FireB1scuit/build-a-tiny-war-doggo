@@ -113,8 +113,8 @@ progress { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--hot);
 .status { min-height: 1.45em; margin: 6px 0 0; font-size: 14px; color: var(--ink-2); } .status.bad { color: var(--tb-bad); font-weight: 600; }
 
 .field { margin-bottom: 10px; } .flabel { display: block; font-weight: 500; margin-bottom: 4px; } .field .seg { margin-bottom: 0; }
-.seg.six { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); margin: 18px 0 20px; }
-.seg.six + .block { margin-top: 0; padding-top: 0; border-top: 0; }
+.seg.four { grid-auto-columns: auto; margin: 18px 0 20px; }
+.seg.four + .block { margin-top: 0; padding-top: 0; border-top: 0; }
 .slider .hint { grid-column: 1 / -1; margin: 2px 0 0; font-size: 13px; }
 .row.tight { margin: 10px 0; } .block > .btn { margin-top: 8px; }
 .chips .done { background: var(--glow); box-shadow: inset 4px 0 0 var(--hot); padding-left: 14px; }

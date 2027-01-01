@@ -14,21 +14,21 @@ function half(geo, side, at) {
   return g;
 }
 
-export const PALETTE = { armour: '#8e211b', weapon: '#565c60', frame: '#2d3136', metal: '#9a7a3c', trim: '#a98a45', symbol: '#d6c7a1', detail: '#9aa0a3', pattern: '#5f1613' };
-const METAL = { metal: [0.42, 0.55], trim: [0.42, 0.55], detail: [0.45, 0.6], armour: [0.62, 0.05], symbol: [0.6, 0.1], pattern: [0.62, 0.05] };
+export const PALETTE = { armour: '#8e211b', weapon: '#565c60', frame: '#2d3136', metal: '#9a7a3c', trim: '#a98a45', symbol: '#d6c7a1', pattern: '#5f1613' };
+const METAL = { metal: [0.42, 0.55], trim: [0.42, 0.55], armour: [0.62, 0.05], symbol: [0.6, 0.1], pattern: [0.62, 0.05] };
 
-/** Paint for an armour surface: the part's own colour, with trims, symbols, details and patterns picked out by weight. */
+/** Paint for an armour surface: the part's own colour, with trims, symbols and patterns picked out by weight. */
 function surfaceMaterial(base, paints) {
   const m = base.clone(); m.color = base.color; // shared, so a colour change shows at once
   m.onBeforeCompile = (s) => {
-    for (const k of ['trim', 'symbol', 'detail', 'pattern']) s.uniforms[`p_${k}`] = { value: paints[k].color };
+    for (const k of ['trim', 'symbol', 'pattern']) s.uniforms[`p_${k}`] = { value: paints[k].color };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 zone; attribute vec4 piece; varying vec4 vZone; varying vec4 vPiece;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvZone = zone; vPiece = piece;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vZone; varying vec4 vPiece; uniform vec3 p_trim; uniform vec3 p_symbol; uniform vec3 p_detail; uniform vec3 p_pattern;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vZone; varying vec4 vPiece; uniform vec3 p_trim; uniform vec3 p_symbol; uniform vec3 p_pattern;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec4 zoneW = smoothstep(0.25, 0.75, vZone); float pieceW = step(0.5, vPiece.a);
-        diffuseColor.rgb = mix(mix(mix(mix(diffuseColor.rgb, p_pattern, zoneW.w), p_trim, zoneW.x), p_symbol, zoneW.y), p_detail, zoneW.z);
+        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb, p_pattern, zoneW.z), p_trim, zoneW.x), p_symbol, zoneW.y);
         diffuseColor.rgb = mix(diffuseColor.rgb, pow(vPiece.rgb, vec3(2.2)), pieceW);`)
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(mix(metalnessFactor, 0.5, max(zoneW.x, zoneW.z)), 0.15, max(zoneW.y * (1.0 - zoneW.z), pieceW));');
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(mix(metalnessFactor, 0.5, zoneW.x), 0.15, max(zoneW.y, pieceW));');
   };
   return m;
 }

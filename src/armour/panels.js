@@ -3,20 +3,19 @@ import { Panel } from './panel.js';
 import { unpack } from './packed.js';
 import { makeField } from './relief.js';
 import { kitField } from './heights.js';
-import { scaleOf } from './design.js';
 import { readPiece } from './kit.js';
 
 /** read(name) → Promise of an ArrayBuffer. */
 export class PanelStore {
   constructor(index, read) { this.index = index; this.read = read; this.jobs = new Map(); this.pieces = new Map(); }
   async bytes(id) { return new Uint8Array(await this.read(`${id}.bin`)); }
-  /** { panel, scale } */
+  /** { panel } */
   load(id) {
     if (!this.jobs.has(id)) {
       const job = (async () => {
         const head = this.index[id], bytes = await this.bytes(id), raw = (d) => bytes.subarray(d.at, d.at + d.bytes), get = (d) => unpack(raw(d), d), panel = new Panel({ ...head, r: get(head.r) });
         for (const q of head.pieces) this.pieces.set(`${id}/${q.id}`, { q, get, raw });
-        return { panel, scale: scaleOf(panel) };
+        return { panel };
       })();
       job.catch(() => this.jobs.delete(id)); this.jobs.set(id, job);
     }

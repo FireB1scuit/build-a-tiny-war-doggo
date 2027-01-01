@@ -19,9 +19,9 @@ function mirrored(name, x, dir) { if (!flipped.has(name)) { const m = source(nam
 export function measure(def, dir, { step = stepOf(def), base } = {}) {
   const mesh = def.mirrorX ? mirrored(def.stl, def.mirrorX, dir) : source(def.stl, dir), M = outerMap(def, mesh, mesh.shells, step), { nu, nv } = M, N = nu * nv, F = makeFrame(def);
   const keep = (r) => { if (def.keep) for (let i = 0; i < N; i++) if (r[i] === r[i] && !def.keep(...F.from(def.u[0] + (i % nu) * step, def.v[0] + ((i / nu) | 0) * step, r[i]))) r[i] = NaN; return r; }; let r = keep(M.r);
-  let dom = base?.dom ?? domainOf(def, M), bare = null, S = base?.S, under = null;
-  // trims that are solids of their own: look at the plate that runs on beneath them instead. under: how far in from the open plate, mm
-  if (def.trims) { const ids = loose(def, M), on = Uint8Array.from(M.shell, (s) => ids.has(s)), mid = Math.round((def.seed[1] - def.v[0]) / step) * nu + Math.round((def.seed[0] - def.u[0]) / step); under = distanceTo(flood(Uint8Array.from(dom, (d, i) => d && !on[i]), nu, nv, [mid]), nu, nv).map((d, i) => (on[i] || dom[i] ? d * step : 0)); r = M.r = keep(outerMap(def, mesh, mesh.shells, step, ids).r); }
+  let dom = base?.dom ?? domainOf(def, M), bare = null, S = base?.S, under = null, over = null;
+  // trims that are solids of their own: look at the plate that runs on beneath them instead. under: how far in from the open plate, mm. over: how high those trims are, also where a decoration lies on them
+  if (def.trims) { const ids = loose(def, M), on = Uint8Array.from(M.shell, (s) => ids.has(s)), mid = Math.round((def.seed[1] - def.v[0]) / step) * nu + Math.round((def.seed[0] - def.u[0]) / step); under = distanceTo(flood(Uint8Array.from(dom, (d, i) => d && !on[i]), nu, nv, [mid]), nu, nv).map((d, i) => (on[i] || dom[i] ? d * step : 0)); r = M.r = keep(outerMap(def, mesh, mesh.shells, step, ids).r); over = outerMap(def, mesh, mesh.shells, step, new Set(Array.from(mesh.shells).filter((s) => !ids.has(s)))).r; }
   if (!S) { bare = bareOf(def, M, dom, def); if (under) { const far = distanceTo(Uint8Array.from(dom, (d, i) => d && !under[i]), nu, nv), mid = (i) => under[i] < PAST && far[i] * step < PAST; bare = bare.map((b, i) => (b && mid(i) ? 1 : 0)); } S = plateUnder(M, bare, def.fit); if (def.gaps) { const gap = paint(def, M, def.gaps), d = (i) => r[i] - plateAt(S, i % nu, (i / nu) | 0); for (let i = 0; i < N; i++) if (gap[i] && M.face[i] > 0.6 && d(i) < -0.03) bare[i] = 1; S = plateUnder(M, bare, def.fit); } rollOff(); }
   /** Edges that fall away from the plate are part of its shape: follow those too. */
   function rollOff() {
@@ -36,7 +36,7 @@ export function measure(def, dir, { step = stepOf(def), base } = {}) {
   const filled = def.filled && paint(def, M, def.filled), low = open(Uint8Array.from(dom, (d, i) => d && !filled?.[i] && !under?.[i] && !(h[i] > -0.3)), nu, nv, 0.3 / step), gone = new Uint8Array(N), seen = new Uint8Array(N), near = distanceTo(Uint8Array.from(dom, (d) => !d), nu, nv);
   for (let i = 0; i < N; i++) if (low[i] && !seen[i]) { const part = flood(low, nu, nv, [i]); let edge = false; for (let q = 0; q < N; q++) if (part[q]) { seen[q] = 1; if (near[q] < 1.5) edge = true; } for (let q = 0; q < N; q++) if (part[q]) gone[q] = edge ? 2 : 1; }
   dom = Uint8Array.from(dom, (d, i) => d && !gone[i]); dom = open(dom, nu, nv, 0.25 / step);
-  return { def, ...M, dom, bare: bare ?? dom, S, h, F, at, under };
+  return { def, ...M, dom, bare: bare ?? dom, S, h, F, at, under, over };
 }
 /** The solids of def.trims, with the rivets standing on them. */
 function loose(def, { shell, nu, nv, step }) {

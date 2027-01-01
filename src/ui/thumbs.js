@@ -23,7 +23,7 @@ export function patternThumb(kind) {
   const layout = ['halved', 'quartered', 'pale', 'bend', 'saltire', 'chevron'].includes(kind), pts = STAMPED.has(kind) ? lattice(1.5, 5, 5).map(([a, b]) => [a, b - 3.03]) : [];
   return relief(`p-${kind}`, 64, 52, 5.2, (x, y) => {
     if (kind === 'smooth') return 0;
-    if (STAMPED.has(kind)) { let m = 0; const r = kind === 'rivets' ? 0.3 : 0.46; for (const [a, b] of pts) m = Math.max(m, kind === 'icon' ? star(x - a, y - b, 0.62) : stamp(kind, x - a, y - b, r, 0.08)); return m * 0.42; }
+    if (STAMPED.has(kind)) { let m = 0; for (const [a, b] of pts) m = Math.max(m, kind === 'icon' ? star(x - a, y - b, 0.62) : stamp(kind, x - a, y - b, 0.46, 0.08)); return m * 0.42; }
     return patternAt(kind, x, layout ? y : y + 6.1, 1.4, 0.09, 3) * 0.26;
   });
 }

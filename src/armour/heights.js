@@ -1,12 +1,12 @@
-// How high everything stands above a plain panel: patterns, rivets, symbols and battle damage.
+// How high everything stands above a plain panel: patterns, symbols and battle damage.
 // After pauldron-forge, reworked for panels of any outline.
 import { clamp, localCoords, MAX_CARVE } from './panel.js';
-import { asSeen, isGear, artKey } from './design.js';
+import { asSeen, countOn, isGear, artKey } from './design.js';
 import { LAYOUTS, STAMPED, cov, hash, lattice, patternAt, stamp } from './patterns.js';
 import { ART_PX, MASK_N, reliefAt, sample } from './relief.js';
 
-/** Weights carried for colouring: trim, symbol, detail, pattern. */
-export const ZONES = 4;
+/** Weights carried for colouring: trim, symbol, pattern. */
+export const ZONES = 3;
 const TALLEST = 8;
 
 /** Visits every grid point within r of (u, v), with its place in the frame f. */
@@ -42,9 +42,9 @@ const layerDist = (p, a, b) => { const [u, v] = texel(p, a, b); return sample(p.
 
 /**
  * d: a panel design. g: panel.grid(). fields(art): prepared artwork.
- * k: scaleOf(panel), for the size of battle damage. Returns { h, w } per grid point.
+ * Returns { h, w } per grid point.
  */
-export function computeHeights(d, panel, g, fields, { mirrored = false, k = 2 } = {}) {
+export function computeHeights(d, panel, g, fields, { mirrored = false } = {}) {
   const N = g.nu * g.nv, { pos, nrm } = g, e = g.mm * 2.2, S = d.surface, h = new Float32Array(N), w = new Float32Array(N * ZONES), room = new Float32Array(N), keep = new Float32Array(N).fill(1);
   const put = (i, z, v) => { const o = i * ZONES + z; if (v > w[o]) w[o] = v; }, placed = place(d, panel, fields, mirrored), at = (i) => [g.u0 + (i % g.nu) * g.du, g.v0 + ((i / g.nu) | 0) * g.dv];
   const solid = (p) => p.layer.height !== 0 || p.layer.plate !== 'none';
@@ -55,8 +55,8 @@ export function computeHeights(d, panel, g, fields, { mirrored = false, k = 2 } 
     const c = 1 - cov(q + p.layer.gap, e); if (c < keep[i]) keep[i] = c;
   });
 
-  // how much room there is for a pattern: clear of the edge and of the rivets that stay
-  for (let i = 0; i < N; i++) room[i] = g.d[i]; for (const [u, v, r] of panel.studs ?? []) forNear(g, panel.frameAt(u, v), r + 6, (i, x, y) => { room[i] = Math.min(room[i], Math.hypot(x, y) - r); });
+  // how much room there is for a pattern: clear of the edge and of the rivets that stay. With no gap asked for it fills the panel right up to its edge
+  const flush = panel.shown ? 0 : Math.max(0, e - S.margin); for (let i = 0; i < N; i++) room[i] = g.free[i] + flush; for (const [u, v, r] of panel.studs ?? []) forNear(g, panel.frameAt(u, v), r + 6, (i, x, y) => { room[i] = Math.min(room[i], Math.hypot(x, y) - r); });
 
   // --- surface pattern
   const free = !LAYOUTS.has(S.pattern), rot = ((mirrored ? -S.rotation : S.rotation) * Math.PI) / 180, cs = Math.cos(rot), sn = Math.sin(rot), sx = mirrored ? -1 : 1, carve = clamp(S.height, -MAX_CARVE, 3);
@@ -64,7 +64,7 @@ export function computeHeights(d, panel, g, fields, { mirrored = false, k = 2 } 
   if (S.pattern !== 'smooth' && carve && !STAMPED.has(S.pattern)) for (let i = 0; i < N; i++) {
     if (room[i] < S.margin - e || keep[i] === 0 || g.d[i] < -3 * g.mm) continue;
     const s0 = g.s[i] * sx, t0 = g.t[i] - (free ? 0 : midT), raw = patternAt(S.pattern, s0 * cs - t0 * sn, s0 * sn + t0 * cs, S.size, e, S.seed), within = cov(room[i] - S.margin, e) * keep[i];
-    h[i] += carve * raw * within; put(i, 3, (S.pattern === 'cracks' ? 1 - raw : raw) * within);
+    h[i] += carve * raw * within; put(i, 2, (S.pattern === 'cracks' ? 1 - raw : raw) * within);
   }
   /** One small raised (or sunken) piece. up: which way its top points, in the panel's own axes. */
   const stampAt = (u, v, kind, r, height, art, up) => {
@@ -82,9 +82,9 @@ export function computeHeights(d, panel, g, fields, { mirrored = false, k = 2 } 
   if (STAMPED.has(S.pattern) && carve) {
     const art = S.pattern === 'icon' ? fields(S.art) : undefined;
     if (S.pattern !== 'icon' || art) {
-      const gap = Math.max(S.size, 1), r = gap * (S.pattern === 'icon' ? 0.42 : S.pattern === 'rivets' ? 0.2 : 0.3), reach = Math.hypot(panel.box[1] - panel.box[0], panel.box[3] - panel.box[2]) * 0.75, todo = [];
+      const gap = Math.max(S.size, 1), r = gap * (S.pattern === 'icon' ? 0.42 : 0.3), reach = Math.hypot(panel.box[1] - panel.box[0], panel.box[3] - panel.box[2]) * 0.75, todo = [];
       for (const [ls, lt] of lattice(gap, reach, reach * 2)) {
-        const t0 = lt - reach, o = index((ls * cs + t0 * sn) * sx, -ls * sn + t0 * cs); if (o < 0 || g.d[o] < r * 1.05 || room[o] < S.margin + r * 0.9) continue;
+        const t0 = lt - reach, o = index((ls * cs + t0 * sn) * sx, -ls * sn + t0 * cs); if (o < 0 || g.free[o] < r * 1.05 || room[o] < S.margin + r * 0.9) continue;
         if (!placed.some((p) => { if (!solid(p)) return false; const [a, b] = turn(p, ...localCoords(p.frame, pos, nrm, o * 3)); let q = layerDist(p, a, b); if (p.layer.plate !== 'none') q = Math.max(q, plateDist(p.layer.plate, a, b, (p.layer.size / 2) * p.layer.plateSize)); return q > -(p.layer.gap + r); })) todo.push(at(o));
       }
       for (const [u, v] of todo) stampAt(u, v, S.pattern, r, carve, art);
@@ -108,13 +108,7 @@ export function computeHeights(d, panel, g, fields, { mirrored = false, k = 2 } 
     });
   });
 
-  // --- loose rivets go on top of whatever is there
-  for (const r of d.rivets) {
-    const f = panel.frameAt(r.u, r.v), o = clamp(Math.round((r.v - g.v0) / g.dv), 0, g.nv - 1) * g.nu + clamp(Math.round((r.u - g.u0) / g.du), 0, g.nu - 1), ground = h[o];
-    forNear(g, f, r.r * 1.1, (i, a, b) => { const q = Math.hypot(a, b) / r.r; if (q >= 1) return; h[i] = Math.max(h[i], ground + r.h * Math.sqrt(1 - q * q)); put(i, 2, Math.min(1, (1 - q) * 6)); });
-  }
-
-  if (S.scratches || S.dents || S.bullets) wear(d, panel, g, h, e, k);
+  if (S.scratches || S.dents || S.bullets) wear(S, panel, g, h, e);
   soften(h, 1, g); soften(w, ZONES, g);
   for (let i = 0; i < N; i++) h[i] = clamp(h[i], -MAX_CARVE, TALLEST);
   return { h, w };
@@ -128,23 +122,30 @@ function soften(a, n, { nu, nv }, skip) {
   if (skip) for (let i = 0; i < skip.length; i++) if (skip[i]) a[i] = was[i];
 }
 
-/** Battle damage goes over everything. k: how large it is. */
-function wear(d, panel, g, h, e, k) {
-  const S = d.surface, seed = S.seed * 101, [u0, u1, v0, v1] = panel.box, deep = S.wearDepth;
-  const spot = (n, salt) => { for (let t = 0; t < 12; t++) { const u = u0 + (u1 - u0) * hash(n, salt + t * 7, seed), v = v0 + (v1 - v0) * hash(n, salt + 1 + t * 7, seed), o = Math.round((v - g.v0) / g.dv) * g.nu + Math.round((u - g.u0) / g.du); if (g.d[o] > 0.3) return panel.frameAt(u, v); } return null; };
-  for (let n = 0; n < S.dents; n++) {
-    const f = spot(n, 100); if (!f) continue; const r = (0.5 + hash(n, 12, seed) * 0.9) * k, squash = 0.6 + hash(n, 13, seed) * 0.4, an = hash(n, 14, seed) * 3, c = Math.cos(an), s = Math.sin(an);
-    forNear(g, f, r * 1.1, (i, x, y) => { const a = x * c - y * s, b = x * s + y * c, q = Math.hypot(a, b / squash) / r; if (q < 1) h[i] -= deep * 0.9 * (1 - q * q) ** 2; });
-  }
-  for (let n = 0; n < S.bullets; n++) {
-    const f = spot(n, 200); if (!f) continue; const r = (0.28 + hash(n, 22, seed) * 0.2) * k, ph = hash(n, 23, seed) * 6;
-    forNear(g, f, r * 2.4, (i, a, b) => { const q = Math.hypot(a, b) / (r * (1 + 0.07 * Math.sin(Math.atan2(b, a) * 3 + ph))); if (q < 1) h[i] -= deep * 1.6 * Math.sqrt(1 - q * q); else if (q < 1.6) h[i] += deep * 0.3 * Math.sin(((q - 1) / 0.6) * Math.PI); });
-  }
-  for (let n = 0; n < S.scratches; n++) {
-    const f = spot(n, 300); if (!f) continue;
-    const len = (0.8 + hash(n, 32, seed) ** 2 * 3.5) * k, an = (hash(n, 33, seed) - 0.5) * 2.4 + 0.7, wd = Math.max(e * 1.4, (0.07 + hash(n, 34, seed) * 0.12) * k), dep = deep * (0.5 + 0.7 * hash(n, 35, seed)), c = Math.cos(an), s = Math.sin(an), bow = ((hash(n, 36, seed) - 0.5) * 0.12) / k;
+/** Battle damage goes over everything, spread evenly over the armour: so many per cm², whatever the panel. */
+function wear(S, panel, g, h, e) {
+  const seed = S.seed * 101, [u0, u1, v0, v1] = panel.box, deep = S.wearDepth, { area, most } = panel.extent;
+  /** Calls make(frame, r) for every mark. r(k): its own random numbers, which stay the same when the amount or the mesh changes. */
+  const scatter = (perCm2, salt, make) => {
+    const count = countOn(perCm2, area);
+    for (let t = 0, n = 0; n < count && t < count * 60 + 300; t++) {
+      const r = (k) => hash(t, salt + k, seed), u = u0 + (u1 - u0) * r(0), v = v0 + (v1 - v0) * r(1), o = Math.round((v - g.v0) / g.dv) * g.nu + Math.round((u - g.u0) / g.du); if (!(g.free[o] > 0.3)) continue;
+      const q = panel.at(u, v); if (r(2) * most > q.su * q.sv) continue; // where the panel curves away, more armour lies under each step of u and v
+      n++; make(panel.frameAt(u, v), r);
+    }
+  };
+  scatter(S.dents, 100, (f, r) => {
+    const R = (S.dentSize / 2) * (0.6 + r(3) * 0.8), squash = 0.6 + r(4) * 0.4, an = r(5) * 3, c = Math.cos(an), s = Math.sin(an);
+    forNear(g, f, R * 1.1, (i, x, y) => { const a = x * c - y * s, b = x * s + y * c, q = Math.hypot(a, b / squash) / R; if (q < 1) h[i] -= deep * 0.9 * (1 - q * q) ** 2; });
+  });
+  scatter(S.bullets, 200, (f, r) => {
+    const R = (S.bulletSize / 2) * (0.75 + r(3) * 0.5), ph = r(4) * 6;
+    forNear(g, f, R * 2.4, (i, a, b) => { const q = Math.hypot(a, b) / (R * (1 + 0.07 * Math.sin(Math.atan2(b, a) * 3 + ph))); if (q < 1) h[i] -= deep * 1.6 * Math.sqrt(1 - q * q); else if (q < 1.6) h[i] += deep * 0.3 * Math.sin(((q - 1) / 0.6) * Math.PI); });
+  });
+  scatter(S.scratches, 300, (f, r) => {
+    const len = S.scratchSize * (0.4 + r(3) ** 2 * 1.8), an = (r(4) - 0.5) * 2.4 + 0.7, wd = Math.max(e * 1.4, S.scratchSize * (0.02 + r(5) * 0.035)), dep = deep * (0.5 + 0.7 * r(6)), c = Math.cos(an), s = Math.sin(an), bow = ((r(7) - 0.5) * 0.25) / S.scratchSize;
     forNear(g, f, len / 2 + 0.3, (i, a, b) => { const u = a * c + b * s, v = -a * s + b * c - bow * u * u, q = 1 - (u / (len / 2)) ** 2; if (q <= 0) return; const m = Math.abs(v) / (wd * (0.35 + 0.65 * q)); if (m < 1) h[i] -= dep * (1 - m) * Math.min(1, q * 1.6); });
-  }
+  });
 }
 
 /** An original piece as artwork, for keeping patterns away from it: and for its picture: q from the panel file, H its heights, A where it is. */

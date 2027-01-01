@@ -23,14 +23,15 @@ export function localCoords(f, p, n, o = 0) {
 /**
  * data: { frame, u0, v0, cell, nu, nv, r: heights of the plate on that grid, loops: outlines as flat [u, v, ...] lists
  * (islands anticlockwise, holes clockwise), runs: [{ loop, from, to, side }] stretches of outline between corners, as point
- * numbers, studs: [[u, v, radius]] rivets of the kit that stand on it }
+ * numbers, studs: [[u, v, radius]] rivets of the kit that stand on it,
+ * clear: outlines of the part that shows, where the plate runs on under the trims }
  */
 export class Panel {
   constructor(data) {
     Object.assign(this, { runs: [], studs: [] }, data); this.F = makeFrame(data.frame);
     let [u0, u1, v0, v1] = [1e9, -1e9, 1e9, -1e9]; for (const L of data.loops) for (let i = 0; i < L.length; i += 2) { u0 = Math.min(u0, L[i]); u1 = Math.max(u1, L[i]); v0 = Math.min(v0, L[i + 1]); v1 = Math.max(v1, L[i + 1]); }
     this.box = [u0, u1, v0, v1];
-    this.edges = this.#edges();
+    this.edges = this.#edges(); this.shown = data.clear ? new Panel({ ...data, loops: data.clear, clear: null, runs: [] }) : null;
   }
 
   /** Height of the plate, smoothly between the stored points (Catmull-Rom). */
@@ -75,6 +76,11 @@ export class Panel {
     this.runs = this.runs.map((r, k) => { const own = out.filter((e) => e.run === k).sort((a, b) => { const n = this.loops[r.loop].length / 2; return ((a.i - r.from + n) % n) - ((b.i - r.from + n) % n); }); return { ...r, start: own[0]?.s ?? 0, length: own.reduce((t, e) => t + e.l, 0), closed: r.from === r.to }; });
     return out;
   }
+  /** How much armour shows (mm²), and the most of it that one unit of u by one of v covers anywhere. */
+  get extent() {
+    if (!this.measured) { const g = this.grid(0.6); let area = 0, most = 0; for (let o = 0; o < g.d.length; o++) { const q = g.mu[o] * g.mv[o], part = clamp(g.free[o] / g.mm + 0.5, 0, 1); area += q * part; if (part) most = Math.max(most, q); } this.measured = { area: area * g.du * g.dv, most }; }
+    return this.measured;
+  }
   /** Spot s mm along a run, d mm in from the edge: { u, v, in: direction inwards in (u, v) }. */
   onRun(k, s, d) {
     const r = this.runs[k], total = this.length[r.loop]; let at = (r.start + clamp(s, 0, r.length - 1e-6)) % total;
@@ -85,7 +91,7 @@ export class Panel {
 
   /**
    * Points over the whole panel about `mm` apart, with a margin of one cell: pos, nrm, s and t (mm over the surface to
-   * the right of and above the middle), d (mm inside the outline), run and along (nearest stretch of edge, and where on it).
+   * the right of and above the middle), d (mm inside the outline), free (mm inside what shows of it), run and along (nearest stretch of edge, and where on it).
    */
   grid(mm, edges = true, margin = 0) {
     const [a, b, c, d] = this.box, mid = this.at((a + b) / 2, (c + d) / 2); let su = 0, sv = 0, n = 0;
@@ -106,7 +112,7 @@ export class Panel {
     for (let j = 0; j < nv; j++) { const q = j * nu; S[q + i0] = u0 + i0 * du; for (let i = i0 + 1; i < nu; i++) S[q + i] = S[q + i - 1] + ((mu[q + i] + mu[q + i - 1]) / 2) * du; for (let i = i0 - 1; i >= 0; i--) S[q + i] = S[q + i + 1] - ((mu[q + i] + mu[q + i + 1]) / 2) * du; }
     for (let i = 0; i < nu; i++) { T[j0 * nu + i] = v0 + j0 * dv; for (let j = j0 + 1; j < nv; j++) T[j * nu + i] = T[(j - 1) * nu + i] + ((mv[j * nu + i] + mv[(j - 1) * nu + i]) / 2) * dv; for (let j = j0 - 1; j >= 0; j--) T[j * nu + i] = T[(j + 1) * nu + i] - ((mv[j * nu + i] + mv[(j + 1) * nu + i]) / 2) * dv; }
     const g = { nu, nv, u0, v0, du, dv, mm, pos, nrm, s: S, t: T, d: D, run, along, mu, mv };
-    if (edges) this.#measure(g); return g;
+    if (edges) { this.#measure(g); g.free = D; if (this.shown) this.shown.#measure({ ...g, d: (g.free = new Float32Array(N)), run: run.slice(), along: along.slice() }); } return g;
   }
 
   /** Signed distance to the outline, found near it first and then carried across the panel. */

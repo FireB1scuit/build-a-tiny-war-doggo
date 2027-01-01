@@ -21,7 +21,7 @@ function segment(px, py, ax, ay, bx, by) {
 const tri = (x) => Math.abs(fract(x) - 0.5) * 2 // 1 at whole numbers, 0 halfway
 
 /** Patterns made of separate pieces: each is placed whole, never sliced by an edge. */
-export const STAMPED = new Set(['studs', 'spikes', 'rivets', 'icon'])
+export const STAMPED = new Set(['studs', 'spikes', 'icon'])
 
 /** Rows of points for stamped patterns, spaced `gap` apart and staggered. */
 export function lattice(gap, sMax, tMax) {
@@ -37,7 +37,7 @@ export function lattice(gap, sMax, tMax) {
 export function stamp(kind, a, b, r, e) {
   const d = Math.hypot(a, b)
   switch (kind) {
-    case 'studs': case 'rivets': return d >= r ? 0 : Math.sqrt(1 - (d / r) ** 2)
+    case 'studs': return d >= r ? 0 : Math.sqrt(1 - (d / r) ** 2)
     case 'spikes': return Math.max(0, 1 - Math.max(Math.abs(a), Math.abs(b)) / (r * 0.95))
     case 'diamonds': { const m = (Math.abs(a) + Math.abs(b)) / (r * 1.15); return Math.max(0, Math.min(1, (1 - m) * 2.2)) }
     case 'squares': { const m = r * 0.86 - Math.max(Math.abs(a), Math.abs(b)); return Math.max(0, Math.min(1, m / Math.max(e, r * 0.22) + 0.15)) * cov(m, e) }

@@ -21,18 +21,17 @@ export function artKey(a) {
 export const scaleOf = (panel) => { const [a, b, c, d] = panel.box; return Math.min(3, Math.max(1, Math.sqrt(Math.min(b - a, d - c) / 12))); };
 const round = (x, s = 0.05) => Math.round(x / s) * s;
 
-export const plainPanel = (k = 2) => ({
-  surface: { pattern: 'smooth', size: round(1.4 * k), height: 0.3, rotation: 0, margin: round(0.3 * k), art: icon('fleur-de-lys'), scratches: 0, dents: 0, bullets: 0, wearDepth: 0.35, seed: 1 },
-  rivets: [], symbols: [],
-});
+/** Battle damage: how many of each per cm² of armour, and how large they are on average (mm: length of a scratch, width of the others). */
+export const WEAR = { scratches: 0, scratchSize: 8, dents: 0, dentSize: 4, bullets: 0, bulletSize: 2.5, wearDepth: 0.35 };
+/** What every surface starts from, whatever the size of the panel. */
+export const SURFACE = { pattern: 'smooth', size: 5, height: 1.5, rotation: 0, margin: 0, art: icon('fleur-de-lys'), ...WEAR, seed: 1 };
+export const plainPanel = () => ({ surface: { ...SURFACE }, symbols: [] });
+/** How many of something there are on a panel: a few per cm², but at least one. */
+export const countOn = (perCm2, mm2) => (perCm2 > 0 ? Math.max(1, Math.round((perCm2 * mm2) / 100)) : 0);
 /** The original decoration of the kit, as symbols that can be moved and changed afterwards. */
-export const kitPanel = (k, pieces, of) => ({ ...plainPanel(k), symbols: pieces.map((q) => kitPiece(of, q)) });
+export const kitPanel = (pieces, of) => ({ ...plainPanel(), symbols: pieces.map((q) => kitPiece(of, q)) });
 export const kitPiece = (of, q, over = {}) => newSymbol({ kind: 'kit', name: `${of}/${q.id}` }, { id: `k-${of}-${q.id}`, x: q.u, y: q.v, size: round(Math.max(q.w, q.t) * q.step, 0.001), height: 1, gap: 0, ...over });
 
-export function patternDefaults(p, k) {
-  const q = { spikes: [2, 0.7], studs: [1.6, 0.4], rivets: [1.5, 0.3], icon: [2.4, 0.3] }[p] ?? (['halved', 'quartered', 'pale', 'bend', 'saltire', 'chevron'].includes(p) ? [6, 0.2] : [1.4, 0.25]);
-  return { size: round(q[0] * k), height: round(Math.min(1.5, q[1] * (1 + (k - 1) * 0.5))) };
-}
 export const newSymbol = (art, over = {}) => ({
   id: newId(), art, x: 0, y: 0, size: 12, stretch: 1, rotation: 0, flip: false, relief: 'flat', height: 0.6, soft: 0.35, weight: 0, gap: 0.5,
   plate: 'none', plateSize: 1.25, plateHeight: 0.4, hidden: false, sink: 0, rigid: false, sag: 0, reach: 1, bolted: true, ...over,
@@ -53,4 +52,4 @@ export function artsIn(d) {
 }
 /** A mirrored panel would show artwork back to front: turn it so it reads correctly. Pieces of the kit mirror with the panel. */
 export const asSeen = (l, mirrored) => (mirrored && l.art.kind !== 'kit' ? { ...l, flip: !l.flip, rotation: -l.rotation } : l);
-export const isPlain = (d) => d.surface.pattern === 'smooth' && !d.rivets.length && !d.symbols.some((s) => !s.hidden) && !d.surface.scratches && !d.surface.dents && !d.surface.bullets;
+export const isPlain = (d) => d.surface.pattern === 'smooth' && !d.symbols.some((s) => !s.hidden) && !d.surface.scratches && !d.surface.dents && !d.surface.bullets;

@@ -1,8 +1,8 @@
-// The Armour tab: pick a panel, then change its surface, symbols, accessories, rivets and battle damage.
+// The Armour tab: pick a panel, then change its surface, symbols, accessories and battle damage.
 import { Raycaster, Vector2 } from 'three';
 import { GEAR, GEAR_MIN, gearInfo } from '../art/gear.js';
 import { CHAPTER_MIN } from '../art/library.js';
-import { artKey, isGear, isPlain, newGear, newId, newSymbol, patternDefaults, runInfo } from '../armour/design.js';
+import { artKey, countOn, isGear, isPlain, newGear, newId, newSymbol, runInfo, SURFACE, WEAR } from '../armour/design.js';
 import { alike, kitSpots, plainSpots, SLOT_IDS, SLOTS, styleFor, variantsOf, wearFor } from '../armour/designs.js';
 import { MAX_CARVE } from '../armour/panel.js';
 import { Marks, PanelPick } from '../armour/pick.js';
@@ -12,9 +12,9 @@ import { block, btn, check, el, fold, hint, keepFocus, seg, slider, tiles } from
 import { artPic, gearLibrary, nameOf, symbolLibrary } from './library.js';
 import { patternThumb } from './thumbs.js';
 
-const SECTIONS = [['surface', 'Surface'], ['symbols', 'Symbols'], ['gear', 'Accessories'], ['rivets', 'Rivets'], ['damage', 'Damage']];
+const SECTIONS = [['surface', 'Surface'], ['symbols', 'Symbols'], ['gear', 'Accessories'], ['damage', 'Damage']];
 const PATTERNS = [
-  ['Pieces', [['smooth', 'Smooth'], ['studs', 'Studs'], ['spikes', 'Spikes'], ['rivets', 'Rivets'], ['icon', 'Symbol']]],
+  ['Pieces', [['smooth', 'Smooth'], ['studs', 'Studs'], ['spikes', 'Spikes'], ['icon', 'Symbol']]],
   ['Armour', [['scales', 'Scales'], ['feathers', 'Feathers'], ['chainmail', 'Chainmail'], ['hex', 'Hexes'], ['quilt', 'Quilted'], ['plates', 'Plating'], ['weave', 'Weave'], ['ribs', 'Ribs'], ['bands', 'Bands']]],
   ['Texture', [['circuit', 'Circuitry'], ['runes', 'Runes'], ['cracks', 'Cracked'], ['hammered', 'Hammered'], ['hazard', 'Hazard'], ['checker', 'Checks']]],
   ['Heraldic', [['halved', 'Halved'], ['quartered', 'Quartered'], ['pale', 'Stripe'], ['bend', 'Sash'], ['saltire', 'Saltire'], ['chevron', 'Chevron']]],
@@ -26,7 +26,7 @@ const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b), r1 = 
 export class ArmourTab {
   /** app: { root, state, designs, panels, forge, stage, view, robot(), refresh(), commit(), say(text, bad), colours(), active() }. */
   constructor(app) {
-    Object.assign(this, app); this.slot = null; this.section = 'surface'; this.layer = null; this.both = false; this.live = false; this.picks = new Map(); this.rivet = null; this.marks = new Marks(); this.stage.scene.add(this.marks.group);
+    Object.assign(this, app); this.slot = null; this.section = 'surface'; this.layer = null; this.both = false; this.live = false; this.picks = new Map(); this.marks = new Marks(); this.stage.scene.add(this.marks.group);
     this.#pointer();
   }
 
@@ -45,14 +45,14 @@ export class ArmourTab {
   get picked() { return this.slot ? this.design().symbols.find((s) => s.id === this.layer) ?? null : null; }
 
   select(slot, section) {
-    this.slot = slot; this.layer = null; this.rivet = null; if (section) this.section = section; const to = slot && otherSide(slot);
+    this.slot = slot; this.layer = null; if (section) this.section = section; const to = slot && otherSide(slot);
     this.both = !!to && this.present().includes(to) && alike(this.designs.across(slot, this.design(slot)), this.design(to)); this.draw(); this.mark(); this.stage.invalidate();
   }
   present() { const on = new Set(this.robot().parts.map((p) => p.slot).filter(Boolean)); return SLOT_IDS.filter((s) => on.has(s)); }
 
   // ---------------------------------------------------------------- on the model
   async pick(slot) {
-    const id = SLOTS[slot].panel; if (!this.picks.has(id)) { const { panel } = await this.panels.load(id); this.picks.set(id, new PanelPick(panel, (name) => { const [p, q] = name.split('/'); return this.designs.index[p]?.pieces.find((x) => x.id === q); })); } return this.picks.get(id);
+    const id = SLOTS[slot].panel; if (!this.picks.has(id)) { const { panel } = await this.panels.load(id); this.picks.set(id, new PanelPick(panel, (name) => { const [p, q] = name.split('/'); return this.designs.index[p]?.pieces.find((x) => x.id === q); })); if (this.section === 'damage') this.draw(); } return this.picks.get(id);
   }
   part(slot) { return this.robot().parts.find((p) => p.slot === slot); }
   /** Draws the lines round the panel and the picked layer. */
@@ -68,37 +68,32 @@ export class ArmourTab {
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active() || e.button !== 0) return; const hit = spot(e); down = { x: e.clientX, y: e.clientY, hit }; const pick = this.slot && this.picks.get(SLOTS[this.slot].panel), part = this.slot && this.part(this.slot);
       if (!pick || !hit || (hit.info.slot !== this.slot && hit.info.key !== part?.of)) return; const at = pick.at(ray, part.matrix); if (!at) return; down.at = at; const d = this.design();
-      if (this.section === 'rivets') { const near = this.nearRivet(d, at, pick, 1.6); if (near < 0) return; this.rivet = near; const r = d.rivets[near]; drag = { pick, part, off: [r.u - at[0], r.v - at[1]], rivet: near }; } else {
-        const id = hit.info.slot === this.slot ? this.forge.pieceAt(hit.info.part, hit.face) : null, l = d.symbols.find((s) => s.id === id) ?? pick.layerAt(d.symbols, at[0], at[1], part.mirrored); if (!l) return; // a run or a large accessory is known by the triangle that was hit
-        drag = { pick, part, off: [l.x - at[0], l.y - at[1]], layer: l.id }; if (this.layer !== l.id) { this.layer = l.id; this.section = isGear(l.art) ? 'gear' : 'symbols'; this.draw(); this.mark(); }
-      }
+      const id = hit.info.slot === this.slot ? this.forge.pieceAt(hit.info.part, hit.face) : null, l = d.symbols.find((s) => s.id === id) ?? pick.layerAt(d.symbols, at[0], at[1], part.mirrored); if (!l) return; // a run or a large accessory is known by the triangle that was hit
+      drag = { pick, part, off: [l.x - at[0], l.y - at[1]], layer: l.id }; if (this.layer !== l.id) { this.layer = l.id; this.section = isGear(l.art) ? 'gear' : 'symbols'; this.draw(); this.mark(); }
       this.stage.orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
     }, true);
     canvas.addEventListener('pointermove', (e) => {
       if (!drag) return; if (!drag.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 3) return; drag.moved = true; aim(e); const at = drag.pick.at(ray, this.part(this.slot)?.matrix ?? drag.part.matrix, true); if (!at) return; const [u, v] = [r2(at[0] + drag.off[0]), r2(at[1] + drag.off[1])];
-      if (drag.rivet !== undefined) this.edit((d) => ({ ...d, rivets: d.rivets.map((r, i) => (i === drag.rivet ? { ...r, u, v } : r)) }), true); else this.setLayer({ x: u, y: v }, true);
+      this.setLayer({ x: u, y: v }, true);
     });
     const end = (e) => {
-      if (drag) { const { moved, rivet } = drag; drag = null; down = null; this.stage.orbit.enabled = true; if (moved) this.settle(); else if (rivet !== undefined) this.draw(); return; }
+      if (drag) { const { moved } = drag; drag = null; down = null; this.stage.orbit.enabled = true; if (moved) this.settle(); return; }
       if (!down || !this.active()) return; const d = down; down = null; if (e.type !== 'pointerup' || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return; this.click(d);
     };
     canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
   }
-  nearRivet(d, [u, v], pick, reach = 1.2) { const { su, sv } = pick.panel.at(u, v); let best = -1, far = Infinity; d.rivets.forEach((r, i) => { const q = Math.hypot((r.u - u) * su, (r.v - v) * sv) / r.r; if (q < reach && q < far) { far = q; best = i; } }); return best; }
-  click({ hit, at }) {
+  click({ hit }) {
     if (!hit) { if (this.layer) { this.layer = null; this.draw(); this.mark(); } return; } const { info } = hit;
     if (info.spot) { this.select(null); this.root.querySelector(`[data-spot=${info.spot}]`)?.scrollIntoView({ block: 'center' }); return; }
     const slot = info.slot ?? slotsOn(info.part, info.key)[0]?.[0]; if (!slot) return this.say('That part has no armour panel. Try the big plates: carapace, shins, thighs, reactors or toes.');
-    if (slot !== this.slot) return this.select(slot); const pick = this.picks.get(SLOTS[slot].panel);
-    if (this.section === 'rivets' && at && pick?.inside(...at)) { const n = this.newRivet(); return this.edit((d) => { this.rivet = d.rivets.length; return { ...d, rivets: [...d.rivets, { u: r2(at[0]), v: r2(at[1]), ...n }] }; }); }
+    if (slot !== this.slot) return this.select(slot);
     if (this.layer) { this.layer = null; this.draw(); this.mark(); }
   }
-  newRivet() { const k = this.designs.scale(this.slot); return this.rivetSize ?? { r: r2(0.35 * k), h: r2(0.25 * k) }; }
   /** Delete and Escape while this tab is open. Returns true if it did something. */
   key(k) {
-    if (k === 'escape') { if (this.layer || this.rivet !== null) { this.layer = null; this.rivet = null; this.draw(); this.mark(); } else this.select(null); return true; }
+    if (k === 'escape') { if (this.layer) { this.layer = null; this.draw(); this.mark(); } else this.select(null); return true; }
     if (k !== 'delete' && k !== 'backspace') return false;
-    if (this.section === 'rivets' && this.rivet !== null) { const i = this.rivet; this.rivet = null; this.edit((d) => ({ ...d, rivets: d.rivets.filter((_, n) => n !== i) })); return true; } if (this.picked) { this.remove(this.layer); return true; } return false;
+    if (this.picked) { this.remove(this.layer); return true; } return false;
   }
 
   // ---------------------------------------------------------------- the panel beside it
@@ -132,8 +127,8 @@ export class ArmourTab {
         el('div', { class: 'picker' }, btn('All armour', () => this.select(null)), el('select', { 'aria-label': 'Armour panel', onchange: (e) => this.select(e.target.value) }, SLOT_GROUPS.map(([name, list]) => { const l = list.filter((s) => on.includes(s)); return l.length && el('optgroup', { label: name }, l.map((s) => el('option', { value: s, selected: s === slot }, SLOTS[s].label))); })), btn('Next', () => this.select(on[(i + 1) % on.length], this.section))),
         to && on.includes(to) && check('Keep left and right the same', this.both, (v) => { this.both = v; if (v) this.edit((x) => x); else this.draw(); }),
         el('div', { class: 'row tight' }, kits.map(([from, label]) => btn(`Kit ${label.toLowerCase()}`, () => { this.layer = null; this.edit(() => this.designs.kit(slot, from)); })), btn('Plain', () => { this.layer = null; this.edit(() => this.designs.of({}, slot)); }))),
-      el('div', { class: 'seg six', role: 'group', 'aria-label': 'What to change' }, SECTIONS.map(([k, name]) => el('button', { 'aria-pressed': String(k === this.section), onclick: () => { this.section = k; if (this.picked && (isGear(this.picked.art) ? 'gear' : 'symbols') !== k) this.layer = null; this.rivet = null; this.root.scrollTop = 0; this.draw(); this.mark(); } }, name))),
-      ...{ surface: () => this.#surface(d), symbols: () => this.#symbols(d), gear: () => this.#gear(d), rivets: () => this.#rivets(d), damage: () => this.#damage(d) }[this.section](),
+      el('div', { class: 'seg four', role: 'group', 'aria-label': 'What to change' }, SECTIONS.map(([k, name]) => el('button', { 'aria-pressed': String(k === this.section), onclick: () => { this.section = k; if (this.picked && (isGear(this.picked.art) ? 'gear' : 'symbols') !== k) this.layer = null; this.root.scrollTop = 0; this.draw(); this.mark(); } }, name))),
+      ...{ surface: () => this.#surface(d), symbols: () => this.#symbols(d), gear: () => this.#gear(d), damage: () => this.#damage(d) }[this.section](),
     ];
   }
 
@@ -141,15 +136,15 @@ export class ArmourTab {
   everywhere(fn, text) { const next = {}; for (const s of SLOT_IDS) if (s !== this.slot) next[s] = fn(this.design(s), s); this.put(next); this.refresh(); this.commit(); this.draw(); this.say(text); }
 
   #surface(d) {
-    const s = d.surface, k = this.designs.scale(this.slot), set = (p, live) => this.surface(p, live), at = this.slot;
+    const s = d.surface, set = (p, live) => this.surface(p, live), at = this.slot;
     return [
-      ...PATTERNS.map(([title, list]) => block(title, tiles(title, s.pattern, list, (pattern) => set({ pattern, ...patternDefaults(pattern, k) }), patternThumb))),
+      ...PATTERNS.map(([title, list]) => block(title, tiles(title, s.pattern, list, (pattern) => set({ pattern }), patternThumb))),
       s.pattern !== 'smooth' && block('Adjust the pattern', s.pattern === 'icon' && this.#art('Repeated symbol', s.art, (art) => set({ art })),
-        !['halved', 'quartered'].includes(s.pattern) && this.slide('Size', s.size, 0.5, r1(5 * k), (size, l) => set({ size }, l)),
-        this.slide('Height', s.height, -MAX_CARVE, 2, (height, l) => set({ height }, l), { step: 0.01, hint: 'Below zero carves into the armour.' }),
-        this.slide('Turn', s.rotation, -90, 90, (rotation, l) => set({ rotation }, l), { unit: '°', step: 1 }), this.slide('Gap to the edge', s.margin, 0, r1(1.5 * k), (margin, l) => set({ margin }, l)),
+        !['halved', 'quartered'].includes(s.pattern) && this.slide('Size', s.size, 0.5, 20, (size, l) => set({ size }, l), { home: SURFACE.size }),
+        this.slide('Height', s.height, -MAX_CARVE, 3, (height, l) => set({ height }, l), { step: 0.01, home: SURFACE.height, hint: 'Below zero carves into the armour.' }),
+        this.slide('Turn', s.rotation, -90, 90, (rotation, l) => set({ rotation }, l), { unit: '°', step: 1 }), this.slide('Gap to the edge', s.margin, 0, 5, (margin, l) => set({ margin }, l)),
         ['cracks', 'hammered', 'circuit', 'runes'].includes(s.pattern) && btn('Shuffle', () => set({ seed: s.seed + 1 }))),
-      block('Other panels', hint('Gives every other panel this surface, sized to suit. Their symbols, rivets and damage stay.'), btn('Copy this surface to all', () => this.everywhere((x, slot) => styleFor(d, k, this.designs.scale(slot), x), `Every panel now has the surface and trims of the ${SLOTS[at].label.toLowerCase()}.`))),
+      block('Other panels', hint('Gives every other panel this same surface. Their symbols and damage stay.'), btn('Copy this surface to all', () => this.everywhere((x) => styleFor(d, x), `Every panel now has the surface of the ${SLOTS[at].label.toLowerCase()}.`))),
     ];
   }
 
@@ -206,19 +201,13 @@ export class ArmourTab {
     ];
   }
 
-  #rivets(d) {
-    const n = this.newRivet(), cur = this.rivet !== null && d.rivets[this.rivet], v = cur || n, k = this.designs.scale(this.slot);
-    const set = (p, l) => { this.rivetSize = { r: v.r, h: v.h, ...this.rivetSize, ...p }; if (cur) this.edit((x) => ({ ...x, rivets: x.rivets.map((r, i) => (i === this.rivet ? { ...r, ...p } : r)) }), l); };
-    const done = () => { if (cur) this.settle(); };
-    return [block(`${d.rivets.length || 'No'} rivet${d.rivets.length === 1 ? '' : 's'}`, hint('Click the armour to add a rivet. Drag one to move it, or click it and press Delete.'),
-      slider({ id: 'riv-r', label: cur ? 'Size of this rivet' : 'Size of new rivets', min: 0.2, max: r1(1.5 * k), value: v.r, unit: 'mm', step: 0.02, home: n.r }, (r) => set({ r }, true), done).node, slider({ id: 'riv-h', label: cur ? 'Height of this rivet' : 'Height of new rivets', min: 0.1, max: 2, value: v.h, unit: 'mm', step: 0.02, home: n.h }, (h) => set({ h }, true), done).node,
-      el('div', { class: 'row' }, cur && btn('Remove this rivet', () => this.key('delete')), d.rivets.length > 0 && btn('Use this size for all', () => this.edit((x) => ({ ...x, rivets: x.rivets.map((r) => ({ ...r, r: v.r, h: v.h })) }))), d.rivets.length > 0 && btn('Remove all', () => { this.rivet = null; this.edit((x) => ({ ...x, rivets: [] })); })))];
-  }
-
   #damage(d) {
-    const s = d.surface, set = (p, l) => this.surface(p, l), count = (label, key, max) => this.slide(label, s[key], 0, max, (v, l) => set({ [key]: v }, l), { unit: '', step: 1 });
-    return [block('Battle damage', count('Scratches', 'scratches', 60), count('Dents', 'dents', 20), count('Bullet hits', 'bullets', 15), this.slide('Depth', s.wearDepth, 0.05, MAX_CARVE, (wearDepth, l) => set({ wearDepth }, l), { step: 0.01, home: 0.35 }),
-      el('div', { class: 'row' }, btn('Shuffle the damage', () => set({ seed: s.seed + 1 })), btn('Repair it', () => set({ scratches: 0, dents: 0, bullets: 0 })))),
-    block('Other panels', hint('Each panel gets its own scatter.'), btn('Damage every panel like this', () => this.everywhere((x, slot) => { const y = wearFor(d, x); return { ...y, surface: { ...y.surface, seed: SLOT_IDS.indexOf(slot) + 1 } }; }, 'Every panel now has this much damage.')))];
+    const s = d.surface, set = (p, l) => this.surface(p, l), { panel } = this.picks.get(SLOTS[this.slot].panel) ?? {};
+    const kind = (title, one, key, most, sizeKey, size, big, more) => { const n = panel && countOn(s[key], panel.extent.area); return block(title, this.slide(`${title} per cm²`, s[key], 0, most, (v, l) => set({ [key]: v }, l), { unit: '', hint: n ? `${n} on this panel.` : undefined }), s[key] > 0 && this.slide(`${one} ${size}`, s[sizeKey], 1, big, (v, l) => set({ [sizeKey]: v }, l), { step: 0.1, home: WEAR[sizeKey], hint: more })); };
+    return [
+      kind('Scratches', 'Scratch', 'scratches', 5, 'scratchSize', 'length', 40, 'The average. Some are longer, some shorter.'), kind('Dents', 'Dent', 'dents', 2, 'dentSize', 'width', 20), kind('Bullet hits', 'Bullet hit', 'bullets', 2, 'bulletSize', 'width', 12),
+      block('All damage', this.slide('Depth', s.wearDepth, 0.05, MAX_CARVE, (wearDepth, l) => set({ wearDepth }, l), { step: 0.01, home: WEAR.wearDepth }),
+        el('div', { class: 'row' }, btn('Shuffle the damage', () => set({ seed: s.seed + 1 })), btn('Repair it', () => set({ scratches: 0, dents: 0, bullets: 0 })))),
+      block('Other panels', hint('The same amount per cm² and the same sizes, so large panels get more marks than small ones. Each gets its own scatter.'), btn('Damage every panel like this', () => this.everywhere((x, slot) => { const y = wearFor(d, x); return { ...y, surface: { ...y.surface, seed: SLOT_IDS.indexOf(slot) + 1 } }; }, 'Every panel is now this worn.')))];
   }
 }

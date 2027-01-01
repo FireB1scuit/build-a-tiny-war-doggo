@@ -2,6 +2,7 @@
 //   part: mesh it belongs to. kind, o, up, out, ref: see src/armour/frame.js. u, v: area looked at.
 //   seed: a spot on the plate. bare: spots on plain plate, one for each area fenced off by decoration.
 //   within: outline it must stay inside. own: only the solid the seed is on. keep(x, y, z): further limits.
+//   studs: rivets too close to a trim to be found, as [u, v, radius].
 //   holes: areas left alone (vents find themselves). filled: deep parts of the decoration that are not vents. edge: how sharp a bend ends the plain plate. ridge: how high something must stand to be a trim. wrap: how far down the side its paint goes. share: paint other solids too, if they hold this much of the trim. fold: no paint above this v. gaps: where the plate shows in slots too narrow to be found. trims: a spot on each trim that is a solid of its own. sunk, lift: how far the
 //   decoration reaches into the plate, and how high above it to slice off what is fused on.
 const shinUp = [0, 10.68, 33.6], shinLen = Math.hypot(...shinUp), shinV = shinUp.map((x) => x / shinLen), shinBack = [0, shinV[2], -shinV[1]];
@@ -30,7 +31,7 @@ export const PANELS = {
     within: [[-12, -12.3], [12, -12.3], [12, 8.4], [3.4, 8.4], [3.4, 6.8], [-3.4, 6.8], [-3.4, 8.4], [-12, 8.4]], seed: [0, -10], bare: [[0, -11], [5, 0], [-5, 0], [10, 0], [-10, 0]] },
   toeRear: { label: 'Rear toe', part: 'rear-toe', stl: 'Rear Toe x2', kind: 'plane', o: [408.3, 595, 85], up: [0, 0, 1], out: [0, 1, 0], u: [-10, 10], v: [-5, 16], edge: 0.03,
     within: [[-6.0, -1.5], [5.7, -1.5], [6.1, 12.9], [-6.8, 12.9]], seed: [0, 4] },
-  reactor: { wrap: 0.6, trims: [[-46.5, -26.9]], lift: 0.25, ridge: 0.35, label: 'Reactor housing', part: 'rear-reactor-l', stl: 'Rear Reactor L x1', ...reactor, o: [662, 630, 203], u: [-88, 30], keep: (x) => x > 640.75,
+  reactor: { wrap: 0.6, trims: [[-46.5, -26.9]], studs: [[-22.54, -30.78, 1.3], [-7.75, -30.74, 1.3], [12.05, -30.74, 1.3]], lift: 0.25, ridge: 0.35, label: 'Reactor housing', part: 'rear-reactor-l', stl: 'Rear Reactor L x1', ...reactor, o: [662, 630, 203], u: [-88, 30], keep: (x) => x > 640.75,
     seed: [-10, 20], gaps: [[[-12, -14], [7.5, -14], [7.5, -26], [-12, -26]]], bare: [[12, -14], [9.6, -16.5], [-10, 20], [-30, 10], [-45, -10], [0, -25], [14, -26], [10, 8], [-6, -27], [6, 27]], holes: [oval(-0.5, 18.8, 5.3, 6.5)], filled: [[[6, -24], [16, -24], [16, -12], [6, -12]], [[-30, -34], [-20, -34], [-20, -29.5], [-30, -29.5]]] },
   head: { ridge: 0.3, label: 'Brow plate', part: 'head', stl: 'Head x1', kind: 'plane', o: [924, 475, 200], up: [0, 1, 0], out: [0, 0, 1], u: [-26, 26], v: [-14, 32], edge: 0.1, steep: 0.25, fit: { cells: 0.4, stiff: 0.8 }, mask: [[[-2.8, 20], [2.8, 20], [2.8, 32], [-2.8, 32]], [[-6.2, 16.3], [6.2, 16.3], [6.2, 24], [-6.2, 24]], [[-3, 12], [3, 12], [3, 17], [-3, 17]], [[-1.8, 8.3], [1.8, 8.3], [1.8, 12], [-1.8, 12]], [[-13.4, -10], [-6.8, -10], [-6.8, -6.2], [-13.4, -6.2]], [[6.8, -10], [13.4, -10], [13.4, -6.2], [6.8, -6.2]]],
     within: [[-19.8, 30], [19.8, 30], [19.8, 17], [13, -9.3], [-13, -9.3], [-19.8, 17]], seed: [0, 0], bare: [[0, 0], [-12, 12], [12, 12], [4, 22], [-4, 22]] },
