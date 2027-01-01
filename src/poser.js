@@ -1,7 +1,7 @@
 // Pose editing: what a click selects, how gizmos and sliders change the pose, and keeping feet on the mat.
 import { Matrix4, Vector3, Quaternion, Euler, MathUtils, Object3D } from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { JOINTS, JOINT, jointRange, clampJoint, solveLeg, footMatrix, bodyMatrix, nodeMatrices, readJoint, restPose, crouchShape, quatOf, BODY_KEYS } from './rig.js';
+import { JOINTS, JOINT, jointRange, clampJoint, fitAnkles, solveLeg, footMatrix, bodyMatrix, nodeMatrices, readJoint, restPose, crouchShape, quatOf, BODY_KEYS } from './rig.js';
 import { makePose } from './poses.js';
 import { settleToes, restOnMat, MAT } from './toes.js';
 
@@ -223,7 +223,7 @@ export class Poser {
       this.set(this.footAlong(s, goalAt, now, value, pose));
     } else if (t.body) {
       const sign = field === 'body.y' ? -1 : 1; this.set(this.bodyTo({ ...pose, [field]: value * sign + (BODY_HOME[field] ?? 0) }));
-    } else this.set(this.grounded({ ...pose, [field]: clampJoint(field, value, build) }, id));
+    } else this.set(this.grounded(fitAnkles({ ...pose, [field]: clampJoint(field, value, build) }, build, field), id));
     this.place();
   }
   endField() { this.start = null; this.commit(); }

@@ -20,9 +20,11 @@ function distance(part, p, far) {
   return (a === b ? a : inside(DIRS[2])) ? -q : q;
 }
 const SOLID = /^(groin|torso|hipBall|hipRing|thigh|mid|lower|plate|foot|heel)[LR]?$/;
+/** Toe pistons lie in grooves of their own toe, so those are only compared with how they lie at rest (see the limits tool). */
+export const TOE_SOLID = /^toe(In|Mid|Out)(Base|Tip)?[LR]$/;
 /** [{ piston, part, depth }] for every pair deeper than `tol` mm, deepest first. */
-export function pistonClips(parts, tol = 0.8, only = /./) {
-  const solids = parts.filter((p) => SOLID.test(p.key)).map((p) => [p, new Matrix4().copy(p.matrix).invert()]), out = [], v = new Vector3(), q = new Vector3();
+export function pistonClips(parts, tol = 0.8, only = /./, solid = SOLID) {
+  const solids = parts.filter((p) => solid.test(p.key)).map((p) => [p, new Matrix4().copy(p.matrix).invert()]), out = [], v = new Vector3(), q = new Vector3();
   for (const p of parts) if (p.spans && only.test(p.key)) for (const [s, inv] of solids) {
     let depth = 0;
     for (const { a, b, r } of p.spans) { const n = Math.ceil(a.distanceTo(b) / 1.5); for (let i = 0; i <= n && n > 0; i++) { const d = r - distance(s.part, q.copy(v.copy(a).lerp(b, i / n).applyMatrix4(inv)), r); if (d > depth) depth = d; } }

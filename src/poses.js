@@ -1,6 +1,6 @@
 // Ready-made poses. Each is described by where the feet and body go; IK works out the joints.
 import { Matrix4, Vector3, MathUtils } from 'three';
-import { restPose, solveLeg, footMatrix, JOINTS, clampJoint } from './rig.js';
+import { restPose, solveLeg, footMatrix, JOINTS, clampJoint, fitAnkles } from './rig.js';
 import { settleToes, restOnMat, outlineLow } from './toes.js';
 
 // body values are measured from the kit's straight-legged build position; every pose keeps the knees bent.
@@ -39,7 +39,7 @@ export function mirrorPose(pose, build) {
     if (m) { const v = pose[`${m[1]}${m[2] === 'L' ? 'R' : 'L'}${m[3]}`]; out[k] = m[1] === 'arm' && m[3] !== '.pitch' ? -v : v; } else if (flip.has(k)) out[k] = -pose[k];
   }
   for (const j of JOINTS) out[j.id] = clampJoint(j.id, out[j.id], build);
-  return out;
+  return fitAnkles(out, build);
 }
 
 /** Levels the sole of one foot, keeping it where it is and keeping its heading. */

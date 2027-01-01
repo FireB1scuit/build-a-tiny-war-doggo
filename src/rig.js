@@ -70,6 +70,30 @@ export function jointRange(id, build) {
 }
 export const clampJoint = (id, v, build) => { const { min, max } = jointRange(id, build); return Math.min(max, Math.max(min, v)); };
 
+/**
+ * Each ankle limit is measured with the other two at zero. Used together they add up, and the toes reach the shin
+ * plate sooner, so they share one budget: 1 = touching. The weights are fitted to where the toe pistons meet the plate.
+ */
+const ankleShare = (angles, ranges) => {
+  const [p, o, y] = angles.map((v, i) => (v < 0 ? v / -ranges[i].min : v / ranges[i].max));
+  const [pitch, roll, yaw] = o < 0 || (o === 0 && y > 0) ? [0.7, 0.66, 0.5] : [0.64, 0.58, 0.3], turn = o < 0 || (o === 0 && y > 0) ? y : -y;
+  return pitch * Math.max(0, -p) + roll * Math.abs(o) + yaw * Math.max(0, turn);
+};
+/** Keeps ankle angles inside that budget. moved: the joint being edited gives way; otherwise roll and turn do. */
+export function fitAnkles(pose, build, moved) {
+  let out = pose;
+  for (const s of SIDES) {
+    const q = `leg${s}.ankle`, all = ['Pitch', 'Roll', 'Yaw'].map((k) => q + k), ranges = all.map((id) => jointRange(id, build)), over = (x) => ankleShare(all.map((id) => x[id]), ranges) > 1 + 1e-6;
+    if (!over(out)) continue;
+    const ids = moved?.startsWith(q) ? [moved] : [`${q}Roll`, `${q}Yaw`], from = out;
+    const at = (t) => ({ ...from, ...Object.fromEntries(ids.map((id) => [id, from[id] * t])) });
+    if (over(at(0))) { out = fitAnkles(from, build); continue; }
+    let lo = 0, hi = 1; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (over(at(m))) hi = m; else lo = m; }
+    out = at(lo);
+  }
+  return out;
+}
+
 /** 1 while a foot's toes are set by hand; otherwise they settle on the mat by themselves (see toes.js). */
 export const HOLD_KEYS = ['legL.toeHold', 'legR.toeHold'];
 export const BODY_KEYS = ['body.x', 'body.y', 'body.z', 'body.pitch', 'body.roll', 'body.yaw'];
@@ -151,13 +175,16 @@ const footP = (x, y, z) => V(x, y, z).sub(SOLE);
 const FOOT_BLOCK = mul(at(...SOLE), T(197.172, 631.98, -614.645), Y2Z);
 // Toe placements recovered by registering the loose toes against the one-piece foot. Front toes hinge at the two
 // round drums (axle, tipAxle in the source frame); their bracket, `seat`, is fixed to the foot block.
-// pistons: a and b are the two ends, step is where the thin rod leaves the tube, short the closest the ends can get.
-const FRONT = {
+// pistons: a and b are the hinges in the two end blocks, step is where the thin rod leaves the tube, end where the far
+// block begins, seat where b is hinged on the toe if that is not b itself. side: how far a pair sits off centre.
+const along = (a, b, seat) => a.clone().addScaledVector(b.clone().sub(a).normalize(), seat.distanceTo(a));
+export const FRONT = {
   middle: { part: 'middle-toe', axle: V(442.562, 525.656, 65.265), tipAxle: V(442.559, 521.603, 84.389),
-    struts: { a: V(442.562, 531.264, 58.322), b: V(442.562, 529.21, 68.58), step: 6.5, short: 8.6 }, piston: { a: V(442.561, 529.757, 69.568), b: V(442.563, 527.099, 89.512), step: 12.4, short: 15 } },
+    struts: { a: V(442.562, 531.264, 58.322), toward: V(442.562, 529.21, 68.58), seat: V(442.562, 531.776, 70.235), step: 6.5, side: 7.5, r: [2.05, 1.6] }, piston: { a: V(442.561, 529.757, 69.568), b: V(442.563, 527.099, 89.512), step: 12.4, side: 0, r: [3.4, 2.2] } },
   side: { part: 'side-toe', axle: V(438.554, 549.078, 70.586), tipAxle: V(438.509, 545.026, 86.768),
-    struts: { a: V(438.562, 554.687, 63.643), b: V(438.562, 552.63, 73.9), step: 6.5, short: 8.6 }, piston: { a: V(438.555, 553.271, 74.844), b: V(438.555, 550.302, 92.593), step: 12.4, short: 15 } },
+    struts: { a: V(438.562, 554.687, 63.643), toward: V(438.562, 552.63, 73.9), seat: V(438.562, 555.278, 75.556), step: 6.5, side: 7.5, r: [2.05, 1.6] }, piston: { a: V(438.555, 553.271, 74.844), b: V(438.555, 550.302, 92.593), step: 12.4, side: 0, r: [3.4, 2.2] } },
 };
+for (const { struts: s } of Object.values(FRONT)) s.b = along(s.a, s.toward, s.seat);
 const TOES = {
   toeMid: { label: 'middle toe', ...FRONT.middle, seat: footP(557.73, 592.6, -27), dir: 0, m: mul(T(115.166, 647.069, -551.292), Y2Z) },
   toeIn: { label: 'inner toe', ...FRONT.side, seat: footP(537.9, 598.4, -27), dir: -30, m: mul(T(537.9, 596.9, -551.24 - 24), rot('Z', -30), Y2Z, at(438.45, 0, 60.1)) },
@@ -180,17 +207,21 @@ function toeNodes(c, pose, q) {
     if (t.tip) c[`${k}Tip`] = mul(c[k], T(...t.tip), joint3(pose, `${q}${k}Tip`));
   }
 }
-/** Toe piston between two moving ends: the tube keeps its length and only the thin rod slides. mA, mB: source frame → world of each end. */
-function toePiston({ a, b, step, short }, mA, mB) {
+/** Toe piston between two moving hinges: both end blocks turn with it, and only the thin rod changes length. mA, mB: source frame → world of each end. */
+const BLOCK = 2.3; // mm from a hinge to the face of its block
+function toePiston({ a, b, seat = b, step, side, r: [tubeR, rodR] }, mA, mB) {
   const axis = b.clone().sub(a), rest = axis.length(); axis.divideScalar(rest);
-  const A = a.clone().applyMatrix4(mA), now = b.clone().applyMatrix4(mB).sub(A), length = now.length(), k = (length - step) / (rest - step);
+  const A = a.clone().applyMatrix4(mA), now = seat.clone().applyMatrix4(mB).sub(A), length = now.length(), end = rest - BLOCK, k = (length - BLOCK - step) / (end - step);
   const aim = new Matrix4().makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(axis.clone().transformDirection(mA), now.divideScalar(length)));
-  const on = (u) => A.clone().addScaledVector(now, u);
+  const sides = side ? [-side, side] : [0], off = (x) => V(x, 0, 0).transformDirection(mA).multiplyScalar(Math.abs(x)), on = (u, x) => A.clone().addScaledVector(now, u).add(off(x));
+  // from each hinge down into the toe below it
+  const peg = (p, m, x, d) => [p.clone().add(V(x, 0, 0)).applyMatrix4(m), p.clone().add(V(x, ...d)).applyMatrix4(m), 1.4];
   return {
-    pins: [[on(0), on(5), 2], [on(length - 4.5), on(length), 1.8]], // into the socket at each end
+    pins: [sides.map((x) => peg(a, mA, x, side ? [-4, -1] : [-6, 2])), sides.map((x) => peg(seat, mB, x, side ? [-4, 2] : [-5, 2]))],
+    spans: sides.flatMap((x) => [{ a: on(BLOCK, x), b: on(step, x), r: tubeR }, { a: on(step, x), b: on(Math.max(step, length - BLOCK), x), r: rodR }]),
     M: mul(T(...A), aim, new Matrix4().extractRotation(mA), at(...a)),
-    piston: { length, min: short, stretch: k },
-    deform: (v) => { const u = (v.x - a.x) * axis.x + (v.y - a.y) * axis.y + (v.z - a.z) * axis.z; if (u > step) v.addScaledVector(axis, (u - step) * (k - 1)); },
+    piston: { length, min: step + BLOCK + 0.8, stretch: 1 },
+    deform: (v) => { const u = (v.x - a.x) * axis.x + (v.y - a.y) * axis.y + (v.z - a.z) * axis.z; if (u > step) v.addScaledVector(axis, (Math.min(u, end) - step) * (k - 1)); },
   };
 }
 
@@ -434,6 +465,7 @@ export function assemble(build, pose) {
     const c = legChain(pose, s), S = s === 'L' ? new Matrix4() : MIRROR, q = `leg${s}.`;
     toeNodes(c, pose, q);
     const B = mul(N.body, S);
+    const spans = (r) => r.spans.map((q) => ({ a: q.a.clone().applyMatrix4(B), b: q.b.clone().applyMatrix4(B), r: q.r }));
     const legAdd = (key, left, name, node, P, mat, right) => {
       const own = s === 'R' && right;
       add(key + s, own ? right : left, `${side} ${name}`, node + s, mul(B, c[node], P, own ? R2L[right] ?? new Matrix4() : new Matrix4()), { mat });
@@ -464,15 +496,14 @@ export function assemble(build, pose) {
       const wMid = mul(c[k], P);
       for (const [name, ends, mA, mB] of [['struts', [base, k], mul(c.ankle, t.place), wMid], ['piston', [k, tip], wMid, mul(c[tip], tipP)]]) {
         const r = toePiston(t[name], mA, mB), key = `${k}${name === 'struts' ? 'Struts' : 'Piston'}${s}`;
-        add(key, `${t.part}-${name}`, `${side} ${t.label} piston`, k + s, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: r.piston });
-        if (name === 'struts') for (const e of ends) join(key, e + s); else r.pins.forEach((x, i) => pin([key, ends[i] + s], x, B));
+        add(key, `${t.part}-${name}`, `${side} ${t.label} piston`, k + s, mul(B, r.M), { mat: 'metal', deform: r.deform, piston: r.piston, spans: spans(r) });
+        r.pins.forEach((list, i) => list.forEach((x) => pin([key, ends[i] + s], x, B)));
       }
     }
     for (const p of LEG_PINS) {
       const between = { hip: ['groin', `hipBall${s}`], knee: [`thigh${s}`, `mid${s}`], shin: [`mid${s}`, `lower${s}`], ankle: [`lower${s}`, `foot${s}`], toes: [`foot${s}`, p.toe + s] }[p.cut] ?? [`hipBall${s}`, `thigh${s}`];
       pin(between, [p.a, p.b, p.r], mul(B, c[p.node]), ...(p.cut ? [`${p.cut}${s}`] : []));
     }
-    const spans = (r) => r.spans.map((q) => ({ a: q.a.clone().applyMatrix4(B), b: q.b.clone().applyMatrix4(B), r: q.r }));
     if (build.pistons) {
       const ball = (key, part, a, ad, am, b, bd, bm, ends, cut, node) => {
         const dir = (v, m) => v.clone().transformDirection(m).normalize();
@@ -524,11 +555,12 @@ export function solveLeg(pose, s, target, { build = defaultBuild(), prefer = cro
   const ids = IK.map((k) => `leg${s}.${k}`), p = { ...pose };
   const local = mul(bodyMatrix(pose).invert(), target), goal = s === 'L' ? local : conj(local);
   const gp = new Vector3().setFromMatrixPosition(goal), ankleIds = ['anklePitch', 'ankleRoll', 'ankleYaw'].map((k) => `leg${s}.${k}`);
+  const ankleLim = ankleIds.map((id) => lim[id]);
   const residual = (x, comfort) => {
     ids.forEach((id, i) => { p[id] = x[i]; });
     const base = legChain(p, s).ankleBase, a = new Vector3().setFromMatrixPosition(base).sub(gp);
-    const over = ankleAngles(base, goal).map((v, i) => (v - clampTo(ankleIds[i], v)) * 0.35);
-    return [a.x, a.y, a.z, ...over, ...x.map((v, i) => (v - prefer[ids[i]]) * comfort)];
+    const turn = ankleAngles(base, goal), over = turn.map((v, i) => (v - clampTo(ankleIds[i], v)) * 0.35);
+    return [a.x, a.y, a.z, ...over, Math.max(0, ankleShare(turn, ankleLim) - 0.99) * 8, ...x.map((v, i) => (v - prefer[ids[i]]) * comfort)];
   };
   const n = ids.length, cost = (r) => r.reduce((t, v) => t + v * v, 0);
   const descend = (x) => {
@@ -548,7 +580,7 @@ export function solveLeg(pose, s, target, { build = defaultBuild(), prefer = cro
       if (c2 < c) { const gain = c - c2; x = y; r = r2; c = c2; mu = Math.max(1e-6, mu * 0.3); if (gain < 1e-7) break; } else { mu *= 6; if (mu > 1e6) break; }
     }
   }
-  return { x, miss: Math.hypot(...residual(x, 0).slice(0, 6)) };
+  return { x, miss: Math.hypot(...residual(x, 0).slice(0, 7)) };
   };
   // Start from where the leg is. Only if that gets stuck short of the goal, try a few typical leg shapes.
   let best = descend(ids.map((id) => clampTo(id, pose[id])));
@@ -560,7 +592,7 @@ export function solveLeg(pose, s, target, { build = defaultBuild(), prefer = cro
   ids.forEach((id, i) => { p[id] = x[i]; });
   const base = legChain(p, s).ankleBase;
   ankleAngles(base, goal).forEach((v, i) => { p[ankleIds[i]] = clampTo(ankleIds[i], v); });
-  return { pose: p, error: new Vector3().setFromMatrixPosition(base).distanceTo(gp) };
+  return { pose: fitAnkles(p, build), error: new Vector3().setFromMatrixPosition(base).distanceTo(gp) };
 }
 
 function gauss(M) {
@@ -583,6 +615,6 @@ export function readJoint(node, worldQuat, pose, build) {
   if (/R$/.test(node) && !node.startsWith('weapon')) r = conj(r);
   const a = new Euler().setFromRotationMatrix(r, ORDER), got = { X: a.x, Y: a.y, Z: a.z }, next = { ...pose };
   for (const j of js) { const { min, max } = jointRange(j.id, build); next[j.id] = Math.min(max, Math.max(min, shortest(MathUtils.radToDeg(got[j.axis])))); }
-  return next;
+  return fitAnkles(next, build);
 }
 export const quatOf = (m) => new Quaternion().setFromRotationMatrix(new Matrix4().extractRotation(m));

@@ -9,11 +9,13 @@ import { BufferGeometry, BufferAttribute, Vector3, Matrix4, Ray, DoubleSide } fr
 import { MeshBVH } from 'three-mesh-bvh';
 import { assemble, defaultBuild, restPose, WEAPONS } from '../src/rig.js';
 import { readMesh } from './node-meshes.mjs';
-import { pistonClips } from './piston-clip.mjs';
+import { pistonClips, TOE_SOLID } from './piston-clip.mjs';
 
-const MAX_STRETCH = 2.2, ROD_TOUCH = 1;
+const MAX_STRETCH = 2.2, ROD_TOUCH = 1, TOE_SINK = 0.9; // mm deeper than at rest a toe piston may sit in the drum it passes over
 // Parts that only graze each other may overlap a little deeper: it fuses solid and is hidden.
-const graze = (x, y) => (/^(toe|foot|heel)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot|heel)/.test(y)) ? 1.6 : /^weapon/.test(x + y) ? 1 : 0.7;
+// A toe drum has a raised band that turns inside its own bracket, out of sight, so that pair gets a little more.
+const hinge = (x, y) => /^toe/.test(x) && (y === x.replace(/L$/, 'BaseL') || (/^toeRear/.test(x) && /^heel/.test(y)));
+const graze = (x, y) => (hinge(x, y) || hinge(y, x) ? 1.6 : (/^(toe|foot|heel)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot|heel)/.test(y)) || /^weapon/.test(x + y) ? 1 : 0.7);
 const cache = new Map();
 function mesh(id) {
   if (!cache.has(id)) {
@@ -54,6 +56,7 @@ function sweep({ id, moving, still, build = {}, cap = 90 }) {
     const a = at(v), M = pick(a, moving), S = pick(a, still), res = new Map(); let worst = null;
     if (base) for (const p of a.parts) if (p.piston && !p.key.endsWith('R')) { if (p.piston.length < p.piston.min) return { stop: `${p.key} bottoms out` }; if (p.piston.stretch > MAX_STRETCH) return { stop: `${p.key} at full stretch` }; }
     if (base && id.startsWith('leg')) { const c = pistonClips(a.parts, ROD_TOUCH, /L$/).find((x) => !x.part.endsWith('R')); if (c) return { stop: `${c.piston} rod into ${c.part}` }; }
+    if (base && rest0) { const c = sink(v).find((x) => x.depth - (rest0.get(x.piston + x.part) ?? 0) > TOE_SINK); if (c) return { stop: `${c.piston} sinks into ${c.part}` }; }
     for (const m of M) for (const s of S) for (const [x, y] of [[m, s], [s, m]]) {
       const d = depths(x, y); if (!base) { res.set(x.key + '>' + y.key, d); continue; }
       if (!d) continue; const r = base.get(x.key + '>' + y.key);
@@ -62,6 +65,7 @@ function sweep({ id, moving, still, build = {}, cap = 90 }) {
     }
     return base ? {} : res;
   };
+  const sink = (v) => pistonClips(at(v).parts, 0, /^toe.*L$/, TOE_SOLID), rest0 = /^legL\.toe/.test(id) ? new Map(sink(0).map((c) => [c.piston + c.part, c.depth])) : null;
   const base = check(0), out = {};
   for (const sgn of [-1, 1]) {
     let v = 0, why = 'cap';
@@ -75,8 +79,9 @@ const jobs = [
   { id: 'waist', moving: hull, still: 'groin|thigh[LR]|hipRing[LR]|mid[LR]', cap: 90 },
   ...['yaw', 'pitch', 'roll'].map((k) => ({ id: `head.${k}`, moving: 'head', still: 'torso|carapace|groin|arm[LR]', cap: 45 })),
   { id: 'legL.hip', moving: `thighL|${low}`, still: `hipBallL|hipRingL|groin|${hull}`, cap: 80 },
-  { id: 'legL.splay', moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
-  { id: 'legL.twist', moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
+  // splay and twist: the hip ring's give-way (ringTurn in rig.js) is tuned for this range, so never go past it
+  { id: 'legL.splay', within: [-26, 20], moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
+  { id: 'legL.twist', within: [-19, 25], moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
   { id: 'legL.knee', moving: low, still: `thighL|hipRingL|groin|${hull}`, cap: 90 },
   ...['plain', 'eagle'].flatMap((shinL) => [
     { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|heelL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
@@ -100,7 +105,7 @@ else {
     w.on('message', ({ i, r }) => { res[i] = r; go(); }); w.on('error', bad); go();
   })));
   const out = {};
-  jobs.forEach((j, i) => { const k = j.name ?? j.id.replace('legL', 'leg'); out[k] = [res[i].min, res[i].max]; console.log(k.padEnd(22), String(res[i].min).padStart(4), String(res[i].max).padStart(4), ' ', res[i].minWhy, '|', res[i].maxWhy); });
+  jobs.forEach((j, i) => { if (j.within) { res[i].min = Math.max(res[i].min, j.within[0]); res[i].max = Math.min(res[i].max, j.within[1]); } const k = j.name ?? j.id.replace('legL', 'leg'); out[k] = [res[i].min, res[i].max]; console.log(k.padEnd(22), String(res[i].min).padStart(4), String(res[i].max).padStart(4), ' ', res[i].minWhy, '|', res[i].maxWhy); });
   if (!process.argv.includes('--dry')) writeFileSync(new URL('../src/limits.json', import.meta.url), JSON.stringify(out, null, 1).replace(/\[\s+(-?\d+),\s+(-?\d+)\s+\]/g, '[$1, $2]') + '\n');
   console.log(((Date.now() - t0) / 1000).toFixed(1), 's');
 }

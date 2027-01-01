@@ -8,7 +8,7 @@ const V = (x, y, z) => new Vector3(x, y, z);
 const TIP_SOLE = [V(11, 2.9, -9.05), V(-11, 2.9, -9.05), V(9, -28.1, -9.05), V(-9, -28.1, -9.05)];
 const REAR_SOLE = [V(5, -5.8, -9.52), V(-5, -5.8, -9.52), V(5, -14.8, -9.69), V(-5, -14.8, -9.69), V(5, -23.8, -8.95), V(-5, -23.8, -8.95), V(0, -26.8, -7.4)];
 // How a toe hangs once the foot is well off the mat: [hinge, tip] in degrees. Slightly different per toe, like a claw.
-const HANG = { toeIn: [13, 21], toeMid: [9, 16], toeOut: [16, 18], toeRear: [13] };
+const HANG = { toeIn: [9, 15], toeMid: [6, 12], toeOut: [11, 13], toeRear: [11] };
 const LET_GO = 16; // mm a toe needs to go from reaching for the mat to hanging
 
 const turnX = (a) => new Matrix4().makeRotationX(rad(a)), shift = (v) => new Matrix4().makeTranslation(v.x, v.y, v.z);

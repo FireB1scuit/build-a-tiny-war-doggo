@@ -2,7 +2,7 @@ import { Raycaster, Vector2, Vector3, Box3, MeshStandardMaterial, Color } from '
 import { loadPreviews, partMass } from './parts.js';
 import { RobotView, PALETTE } from './model.js';
 import { createScene, thumbnails } from './scene.js';
-import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, HOLD_KEYS, clampJoint } from './rig.js';
+import { assemble, defaultBuild, restPose, nodeMatrices, WEAPONS, SHIN_ARMOUR, JOINTS, BODY_KEYS, HOLD_KEYS, clampJoint, fitAnkles } from './rig.js';
 import { Poser, TARGETS, targetFor, makeSole } from './poser.js';
 import { POSES, makePose, mirrorPose, levelFoot } from './poses.js';
 import { CUT_GROUPS, CUTS, PRINT_PRESETS, splitPieces } from './pieces.js';
@@ -34,6 +34,7 @@ function unpack(d) {
   for (const s of ['L', 'R']) { if (!WEAPONS[b[`weapon${s}`]]) b[`weapon${s}`] = base[`weapon${s}`]; if (!SHIN_ARMOUR[b[`shin${s}`]]) b[`shin${s}`] = base[`shin${s}`]; }
   state.build = b; state.pose = restPose();
   for (const j of JOINTS) if (Number.isFinite(d.p?.[j.id])) state.pose[j.id] = clampJoint(j.id, d.p[j.id], b);
+  state.pose = fitAnkles(state.pose, b);
   for (const k of BODY_KEYS) if (Number.isFinite(d.p?.[k])) state.pose[k] = Math.max(-100, Math.min(100, d.p[k]));
   for (const k of HOLD_KEYS) state.pose[k] = d.p?.[k] ? 1 : 0;
   if (Array.isArray(d.c)) state.cuts = d.c.filter((c) => CUTS[c]);
@@ -172,6 +173,7 @@ function drawBuild() {
   const set = (patch) => {
     Object.assign(state.build, patch);
     for (const j of JOINTS) state.pose[j.id] = clampJoint(j.id, state.pose[j.id], state.build);
+    state.pose = fitAnkles(state.pose, state.build);
     refresh(); commit(); drawBuild();
   };
   const cards = (key, opts, pic, two) => el('div', { class: `cards${two ? ' two' : ''}` }, Object.entries(opts).map(([id, o]) => el('button', { class: 'card', 'aria-pressed': String(state.build[key] === id), onclick: () => set({ [key]: id }) }, el('img', { src: thumbs[pic(id)], alt: '' }), o.label ?? o)));

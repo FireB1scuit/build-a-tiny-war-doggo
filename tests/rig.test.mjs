@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Matrix4, Vector3, BufferGeometry, BufferAttribute, Ray, DoubleSide } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix, nodeMatrices } from '../src/rig.js';
+import { FRONT, fitAnkles, assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix, nodeMatrices } from '../src/rig.js';
 import { splitPieces, PRINT_PRESETS, CUTS } from '../src/pieces.js';
 import { findClashes } from '../src/clash.js';
 import { toeAngles, outlineLow, restOnMat, MAT } from '../src/toes.js';
-import { pistonClips } from '../tools/piston-clip.mjs';
+import { pistonClips, TOE_SOLID } from '../tools/piston-clip.mjs';
 import { weigh, balance } from '../src/balance.js';
 import { pieceToStl, pinsFor } from '../src/stl.js';
 import { POSES, makePose, mirrorPose } from '../src/poses.js';
@@ -168,7 +168,8 @@ test('pistons never run through a part anywhere in the legs\' range', () => {
   for (let i = 0; i < 250; i++) {
     const p = restPose(); for (const k of ['hip', 'splay', 'twist', 'knee', 'shin', 'anklePitch', 'ankleRoll', 'ankleYaw']) for (const s of ['L', 'R']) { const r = jointRange(`leg${s}.${k}`, build); p[`leg${s}.${k}`] = r.min + rnd() * (r.max - r.min); }
     // the other leg can be anywhere here; legs running into each other is the clash check's job
-    for (const c of pistonClips(assemble(build, p).parts, 1.2)) if (!/[LR]$/.test(c.part) || c.part.at(-1) === c.piston.at(-1)) bad.add(`${c.piston} into ${c.part} ${c.depth.toFixed(1)}`);
+    // (and the same goes for a shin kicked up into the body)
+    for (const c of pistonClips(assemble(build, fitAnkles(p, build)).parts, 1.2)) if (!(/^(ankle|toe)/.test(c.piston) && /^(torso|groin)$/.test(c.part)) && (!/[LR]$/.test(c.part) || c.part.at(-1) === c.piston.at(-1))) bad.add(`${c.piston} into ${c.part} ${c.depth.toFixed(1)}`);
   }
   assert.deepEqual([...bad], []);
 });
@@ -185,6 +186,25 @@ test('piston rods stay centred in their tubes', () => {
     for (const [name, n, tubeAxis, rodAxis] of [['hipPiston', 3, [367.83, 110.81], [367.822, 109.894]], ['anklePiston', 5, [363.366, 96.564], [363.366, 95.638]]]) for (let i = 0; i < n; i++) {
       const T = by.get(`${name}${i}tL`).matrix, R = by.get(`${name}${i}rL`).matrix, a = at(T, [tubeAxis[0], 560, tubeAxis[1]]), d = at(T, [tubeAxis[0], 540, tubeAxis[1]]).sub(a).normalize();
       for (const y of [520, 535]) { const o = off(at(R, [rodAxis[0], y, rodAxis[1]]), a, d); assert.ok(o < 0.15, `${name}${i} is off centre by ${o.toFixed(2)} mm`); }
+    }
+  }
+});
+
+test('toe pistons keep both end blocks on their hinges, never jam and never sink out of sight', () => {
+  const build = defaultBuild(), at = (pose) => new Map(assemble(build, { ...restPose(), ...pose }).parts.map((p) => [p.key, p]));
+  const sunk = (by) => new Map(pistonClips([...by.values()], 0, /^toe.*L$/, TOE_SOLID).map((c) => [`${c.piston} in ${c.part}`, c.depth])), rest = sunk(at({}));
+  for (const [k, kit] of [['toeMid', FRONT.middle], ['toeIn', FRONT.side], ['toeOut', FRONT.side]]) {
+    const a = jointRange(`legL.${k}`, build), t = jointRange(`legL.${k}Tip`, build);
+    for (const toe of [a.min, 0, a.max / 2, a.max]) for (const tip of [t.min, 0, t.max]) {
+      const by = at({ [`legL.${k}`]: toe, [`legL.${k}Tip`]: tip }), where = `${k} ${toe}/${tip}`;
+      for (const [name, from, to, kind] of [['Struts', `${k}BaseL`, `${k}L`, 'struts'], ['Piston', `${k}L`, `${k}TipL`, 'piston']]) {
+        const p = by.get(`${k}${name}L`), { a: A, b: E, seat = E } = kit[kind];
+        assert.ok(A.clone().applyMatrix4(p.matrix).distanceTo(A.clone().applyMatrix4(by.get(from).matrix)) < 0.01, `${where}: ${name} leaves its rear hinge`);
+        const front = E.clone(); p.deform(front);
+        assert.ok(front.applyMatrix4(p.matrix).distanceTo(seat.clone().applyMatrix4(by.get(to).matrix)) < 0.01, `${where}: ${name} leaves its front hinge`);
+        assert.ok(p.piston.length >= p.piston.min - 0.05, `${where}: ${name} jams at ${p.piston.length.toFixed(1)} mm`);
+      }
+      for (const [pair, depth] of sunk(by)) assert.ok(depth - (rest.get(pair) ?? 0) < 1.2, `${where}: ${pair} by ${depth.toFixed(1)} mm`);
     }
   }
 });

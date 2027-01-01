@@ -9,6 +9,8 @@ import { join, basename } from 'node:path';
 import { BufferGeometry, BufferAttribute, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
+import manifold from 'manifold-3d';
+import { FRONT } from '../src/rig.js';
 
 const PRINT_ERROR = 0.012;
 const PREVIEW_ERROR = 0.12;
@@ -17,17 +19,36 @@ const PREVIEW_ERROR = 0.12;
 // Each rule looks at one shell's bounding box (source frame) and names the part it belongs to. Small shells
 // (rivets) return nothing and go with the nearest larger one.
 const size = (b, k) => b.max[k] - b.min[k];
-/** A front toe hinges at two round drums, given as [y, z]: foot bracket | middle | tip, plus two sorts of piston. */
-const frontToe = (id, drum1, drum2) => (b) => {
-  const from = b.min[2] - drum1[1], mid = (b.min[2] + b.max[2]) / 2;
-  if (b.max[1] < drum2[0] - 6 || mid > drum2[1] + 2) return `${id}-tip`;
+/**
+ * A front toe hinges at two round drums: foot bracket | middle | tip, plus two sorts of piston. The square blocks at
+ * the piston ends belong to the pistons and swivel with them. The lower ends of the two small ones are moulded into
+ * the middle piece, hinge pin and all, so those are cut out and set on the end of the rods.
+ */
+const frontToe = ({ part: id, axle, tipAxle, struts }) => Object.assign((b) => {
+  const drum1 = [axle.y, axle.z], drum2 = [tipAxle.y, tipAxle.z], from = b.min[2] - drum1[1], mid = (b.min[2] + b.max[2]) / 2;
+  if (b.max[1] < drum2[0] - 6) return `${id}-tip`;
   if (Math.max(size(b, 0), size(b, 1), size(b, 2)) < 3.5) return null;
+  const centre = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), at = (y, z, r) => Math.hypot(centre[1] - y, centre[2] - z) < r;
+  if (size(b, 0) < 6 && at(drum1[0] + 5.6, drum1[1] - 6.9, 1)) return `${id}-struts`;
+  if (size(b, 0) < 9 && (at(drum1[0] + 4.1, drum1[1] + 4.3, 1) || at(drum1[0] + 8, drum1[1] + 5.2, 1) || at(drum2[0] + 5.5, drum2[1] + 5.4, 1))) return `${id}-piston`;
+  if (mid > drum2[1] + 2) return `${id}-tip`;
   if (from < -9) return `${id}-base`;
   if (from < -5) return `${id}-struts`;
   const onPiston = b.max[1] > drum2[0] + 8 && b.min[2] > drum1[1] + 6 && b.max[2] < drum2[1] + 6 && size(b, 0) < 8;
   if (onPiston) return `${id}-piston`;
   return mid > drum2[1] - 1.5 || b.max[2] > drum2[1] + 4.3 ? `${id}-tip` : `${id}-mid`;
-};
+}, {
+  carve: {
+    from: `${id}-mid`, to: `${id}-struts`, shift: struts.b.clone().sub(struts.seat).toArray(),
+    // the eagle block reaches into the gap around the drum, where it would show once it swivels: shorten it and close the gap
+    plug: { lo: [axle.x - 4.6, axle.y + 2.6, axle.z + 1.2], hi: [axle.x + 4.6, axle.y + 5.3, axle.z + 4.4] },
+    trim: { from: `${id}-piston`, lo: [axle.x - 9, axle.y - 9, axle.z - 9], hi: [axle.x + 9, axle.y + 4.6, axle.z + 4.4] },
+    boxes: [-1, 1].map((side) => {
+      const x = [5.85, 9.85].map((v) => axle.x + v * side).sort((a, b) => a - b), lo = [x[0], axle.y + 4.3, axle.z + 1], hi = [x[1], axle.y + 12, axle.z + 7.15];
+      return { lo, hi, clear: { lo: side < 0 ? [lo[0] - 2, lo[1], lo[2]] : lo, hi: side > 0 ? [hi[0] + 2, hi[1], hi[2]] : hi } };
+    }),
+  },
+});
 /** Piston tubes that are solids of their own, so they can swivel with the rod. lo, hi: box around them. */
 const tubeIn = (id, lo, hi) => (b) => (lo.every((v, k) => b.min[k] > v) && hi.every((v, k) => b.max[k] < v) ? `${id}-tube` : id);
 const SPLIT = {
@@ -35,13 +56,14 @@ const SPLIT = {
   'upper-leg-r': tubeIn('upper-leg-r', [551.3, 599.4, 99.8], [560.4, 609.3, 115.7]),
   'mid-leg-l': tubeIn('mid-leg-l', [681.6, 578.2, 62.9], [699.9, 587, 78.1]),
   'mid-leg-r': tubeIn('mid-leg-r', [546.6, 579.7, 59.2], [564.9, 588.5, 74.4]),
-  'middle-toe': frontToe('middle-toe', [525.656, 65.265], [521.603, 84.389]),
-  'side-toe': frontToe('side-toe', [549.078, 70.586], [545.026, 86.768]),
+  'middle-toe': frontToe(FRONT.middle),
+  'side-toe': frontToe(FRONT.side),
   // only the bracket that holds the rear toe is used from the one-piece foot: the loose foot parts lack it
   foot: (b) => ([548.9, 631, -35].every((v, k) => b.min[k] > v) && [566.4, 639, -20].every((v, k) => b.max[k] < v) ? 'rear-toe-bracket' : 'drop'),
 };
 
 // Not used by the app: the Mega Bolter whose socket is too wide for the arm ball (the "Fixed" version replaces it).
+let solids; // boolean engine, loaded when a worker starts
 const SKIP = new Set(['mega-bolter']);
 
 export const slug = (f) => basename(f, '.stl').replace(/ x\d+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -72,6 +94,26 @@ function weld(pos) {
   return { verts: new Float32Array(verts), idx: new Uint32Array(out) };
 }
 
+/** Cuts boxes out of one solid and hands the pieces, and the rivets on them, to another part. Returns the grown vertex list. */
+function carve(verts, shells, { from, to, shift, boxes, trim, plug }) {
+  const { Manifold, Mesh } = solids, grown = Array.from(verts), body = shells.filter((b) => b.id === from).sort((a, b) => b.max[0] - b.min[0] + b.max[2] - b.min[2] - (a.max[0] - a.min[0] + a.max[2] - a.min[2]))[0];
+  const solid = (idx) => { const m = new Map(), v = [], t = []; for (const i of idx) { if (!m.has(i)) { m.set(i, v.length / 3); v.push(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]); } t.push(m.get(i)); } return new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(v), triVerts: new Uint32Array(t) })); };
+  const put = (m, id, d = [0, 0, 0]) => { const { vertProperties: v, triVerts: t, numProp: n } = m.getMesh(), base = grown.length / 3; for (let i = 0; i < v.length; i += n) grown.push(v[i] + d[0], v[i + 1] + d[1], v[i + 2] + d[2]); return { id, idx: Array.from(t, (i) => i + base) }; };
+  const cube = ({ lo, hi }) => Manifold.cube(hi.map((v, k) => v - lo[k])).translate(lo);
+  let rest = solid(body.idx).add(cube(plug)); const made = [];
+  for (const b of boxes) {
+    const piece = rest.intersect(cube(b)); if (!(piece.volume() > 5)) throw new Error(`nothing to cut out of ${from}`);
+    made.push(put(piece, to, shift)); rest = rest.subtract(cube(b.clear));
+  }
+  const kept = shells.filter((b) => b !== body).flatMap((b) => {
+    const c = b.min.map((m, k) => (m + b.max[k]) / 2), on = b.id === from && Math.max(...b.min.map((m, k) => b.max[k] - m)) < 3.5 && boxes.some(({ clear }) => c.every((v, k) => v > clear.lo[k] && v < clear.hi[k] + (k === 1 ? 2 : 0)));
+    if (b.id === trim.from && b.max[0] - b.min[0] > 7.8) return [put(solid(b.idx).subtract(cube(trim)), b.id)];
+    return on ? [put(solid(b.idx), to, shift)] : [b];
+  });
+  const all = [...kept, put(rest, from), ...made]; // adds to grown, so it comes first
+  return { verts: new Float32Array(grown), shells: all };
+}
+
 /** Sorts the connected shells of a mesh into named parts. */
 function split({ verts, idx }, rule) {
   const root = Uint32Array.from({ length: verts.length / 3 }, (_, i) => i);
@@ -92,7 +134,9 @@ function split({ verts, idx }, rule) {
     const c = new Vector3(...b.min.map((m, k) => (m + b.max[k]) / 2)); let best = Infinity;
     for (const o of big) { const d = o.bvh.closestPointToPoint(c, {}, 0, best)?.distance ?? Infinity; if (d < best) { best = d; b.id = o.id; } }
   }
-  for (const b of [...big, ...small]) { const l = parts.get(b.id) ?? []; for (const v of b.idx) l.push(v); parts.set(b.id, l); }
+  let all = [...big, ...small];
+  if (rule.carve) ({ verts, shells: all } = carve(verts, all, rule.carve));
+  for (const b of all) { const l = parts.get(b.id) ?? []; for (const v of b.idx) l.push(v); parts.set(b.id, l); }
   parts.delete('drop');
   return [...parts].map(([id, faces]) => {
     const map = new Map(), kept = [], out = [];
@@ -146,11 +190,13 @@ function encode(verts, indices, centre, scale) {
 
 async function convert(file) {
   await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready]);
+  if (!solids) { solids = await manifold(); solids.setup(); }
   const whole = weld(readStl(file)), rule = SPLIT[slug(file)];
   return (rule ? split(whole, rule) : [{ id: slug(file), ...whole }]).map((m) => pack(m, basename(file)));
 }
 
 function pack({ id, verts, idx }, source) {
+  if (!verts.length || verts.some(Number.isNaN)) throw new Error(`${id}: bad mesh`);
   const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
   for (let i = 0; i < verts.length; i++) { min[i % 3] = Math.min(min[i % 3], verts[i]); max[i % 3] = Math.max(max[i % 3], verts[i]); }
   const centre = min.map((m, k) => (m + max[k]) / 2);
