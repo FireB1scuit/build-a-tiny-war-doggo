@@ -1,0 +1,94 @@
+// Measures how far each joint can turn before parts run into each other, and writes src/limits.json.
+//   node tools/measure-limits.mjs
+// From the neutral pose each joint is swept outwards in 1° steps. A joint stops when any surface point
+// sinks more than TOL mm deeper into a neighbouring part than it sat at rest, or a piston bottoms out.
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { writeFileSync } from 'node:fs';
+import { BufferGeometry, BufferAttribute, Vector3, Matrix4, Ray, DoubleSide } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { assemble, defaultBuild, restPose, WEAPONS } from '../src/rig.js';
+import { readMesh } from './node-meshes.mjs';
+
+const MAX_STRETCH = 2.2;
+// Parts that only graze each other may overlap a little deeper: it fuses solid and is hidden.
+const graze = (x, y) => (/^(toe|foot)/.test(x) && /^(toe|plate)/.test(y)) || (/^(toe|plate)/.test(x) && /^(toe|foot)/.test(y)) ? 1.6 : /^weapon/.test(x + y) ? 1 : 0.7;
+const cache = new Map();
+function mesh(id) {
+  if (!cache.has(id)) {
+    const { positions, indices } = readMesh(id), g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(positions, 3)); g.setIndex(new BufferAttribute(indices, 1));
+    const bvh = new MeshBVH(g); g.computeBoundingBox();
+    // sample: vertices plus centroids of large faces
+    const pts = []; for (let i = 0; i < positions.length; i += 3) pts.push(new Vector3().fromArray(positions, i));
+    const a = new Vector3(), b = new Vector3(), c = new Vector3();
+    for (let t = 0; t < indices.length; t += 3) {
+      a.fromArray(positions, indices[t] * 3); b.fromArray(positions, indices[t + 1] * 3); c.fromArray(positions, indices[t + 2] * 3);
+      const area = b.clone().sub(a).cross(c.clone().sub(a)).length() / 2, n = Math.min(60, Math.floor(area / 2));
+      for (let i = 0; i < n; i++) { let u = ((i * 0.7549) % 1), v = ((i * 0.5698 + 0.3) % 1); if (u + v > 1) { u = 1 - u; v = 1 - v; } pts.push(a.clone().multiplyScalar(1 - u - v).addScaledVector(b, u).addScaledVector(c, v)); }
+    }
+    cache.set(id, { bvh, box: g.boundingBox, pts });
+  }
+  return cache.get(id);
+}
+const ray = new Ray(), DIR = new Vector3(0.371, 0.593, 0.715).normalize(), hit = {};
+/** mm a point sits inside a mesh (0 outside). Overlapping shells are handled by signed crossings. */
+function depth(m, p) {
+  if (!m.box.containsPoint(p)) return 0;
+  ray.origin.copy(p); ray.direction.copy(DIR);
+  let w = 0; for (const h of m.bvh.raycast(ray, DoubleSide)) w += h.face.normal.dot(DIR) > 0 ? 1 : -1;
+  return w > 0 ? m.bvh.closestPointToPoint(p, hit).distance : 0;
+}
+function depths(A, B) {
+  const ma = mesh(A.part), mb = mesh(B.part), M = new Matrix4().copy(B.matrix).invert().multiply(A.matrix), p = new Vector3();
+  const box = ma.box.clone().applyMatrix4(M); if (!box.intersectsBox(mb.box)) return null;
+  return ma.pts.map((v) => depth(mb, p.copy(v).applyMatrix4(M)));
+}
+function sweep({ id, moving, still, build = {}, cap = 90 }) {
+  const b = { ...defaultBuild(), cables: false, ...build }, at = (v) => assemble(b, { ...restPose(), [id]: v });
+  const pick = (a, re) => a.parts.filter((p) => new RegExp(`^(${re})$`).test(p.key));
+  const check = (v, base) => {
+    const a = at(v), M = pick(a, moving), S = pick(a, still), res = new Map(); let worst = null;
+    if (base) for (const p of a.parts) if (p.piston && !p.key.endsWith('R')) { if (p.piston.length < p.piston.min) return { stop: `${p.key} bottoms out` }; if (p.piston.stretch > MAX_STRETCH) return { stop: `${p.key} at full stretch` }; }
+    for (const m of M) for (const s of S) for (const [x, y] of [[m, s], [s, m]]) {
+      const d = depths(x, y); if (!base) { res.set(x.key + '>' + y.key, d); continue; }
+      if (!d) continue; const r = base.get(x.key + '>' + y.key);
+      for (let i = 0; i < d.length; i++) { const g = d[i] - (r ? r[i] : 0); if (g > graze(x.key, y.key) && (!worst || g > worst.g)) worst = { g, pair: `${x.key} into ${y.key}` }; }
+      if (worst) return { stop: worst.pair };
+    }
+    return base ? {} : res;
+  };
+  const base = check(0), out = {};
+  for (const sgn of [-1, 1]) {
+    let v = 0, why = 'cap';
+    while (Math.abs(v) < cap) { const r = check(v + sgn, base); if (r.stop) { why = r.stop; break; } v += sgn; }
+    out[sgn < 0 ? 'min' : 'max'] = v; out[sgn < 0 ? 'minWhy' : 'maxWhy'] = why;
+  }
+  return out;
+}
+const hull = 'torso|carapace|arm[LR]|reactor[LR]|head', low = 'midL|lowerL|plateL|footL|toe\\w+L';
+const jobs = [
+  { id: 'waist', moving: hull, still: 'groin|thigh[LR]|hipRing[LR]|mid[LR]', cap: 90 },
+  ...['yaw', 'pitch', 'roll'].map((k) => ({ id: `head.${k}`, moving: 'head', still: 'torso|carapace|groin|arm[LR]', cap: 45 })),
+  { id: 'legL.hip', moving: `thighL|${low}`, still: `hipBallL|hipRingL|groin|${hull}`, cap: 80 },
+  { id: 'legL.splay', moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
+  { id: 'legL.twist', moving: `hipRingL|thighL|${low}`, still: `groin|${hull}`, cap: 45 },
+  { id: 'legL.knee', moving: low, still: `thighL|hipRingL|groin|${hull}`, cap: 90 },
+  ...['plain', 'eagle'].flatMap((shinL) => [
+    { id: 'legL.shin', name: `leg.shin@${shinL}`, build: { shinL }, moving: 'lowerL|plateL|footL|toe\\w+L', still: `midL|thighL|groin|${hull}`, cap: 90 },
+    ...['Pitch', 'Roll', 'Yaw'].map((k) => ({ id: `legL.ankle${k}`, name: `leg.ankle${k}@${shinL}`, build: { shinL }, moving: 'footL|toe\\w+L', still: 'lowerL|plateL|midL', cap: 30 })),
+  ]),
+  ...['Mid', 'In', 'Out', 'Rear'].map((k) => ({ id: `legL.toe${k}`, moving: `toe${k}L`, still: `plateL|lowerL|${['Mid', 'In', 'Out', 'Rear'].filter((x) => x !== k).map((x) => `toe${x}L`).join('|')}`, cap: 20 })),
+  ...Object.keys(WEAPONS).flatMap((w) => ['yaw', 'pitch', 'roll'].map((k) => ({ id: `armL.${k}`, name: `weapon.${w}.${k}`, build: { weaponL: w }, moving: 'weaponL\\d*', still: 'armL|torso|carapace|reactorL|groin|thighL|hipRingL', cap: k === 'roll' ? 30 : 60 }))),
+];
+if (!isMainThread) parentPort.on('message', (i) => parentPort.postMessage({ i, r: sweep(jobs[i]) }));
+else {
+  const t0 = Date.now(), res = []; let next = 0;
+  await Promise.all(Array.from({ length: 10 }, () => new Promise((ok, bad) => {
+    const w = new Worker(new URL(import.meta.url)), go = () => (next < jobs.length ? w.postMessage(next++) : w.terminate().then(ok));
+    w.on('message', ({ i, r }) => { res[i] = r; go(); }); w.on('error', bad); go();
+  })));
+  const out = {};
+  jobs.forEach((j, i) => { const k = j.name ?? j.id.replace('legL', 'leg'); out[k] = [res[i].min, res[i].max]; console.log(k.padEnd(22), String(res[i].min).padStart(4), String(res[i].max).padStart(4), ' ', res[i].minWhy, '|', res[i].maxWhy); });
+  if (!process.argv.includes('--dry')) writeFileSync(new URL('../src/limits.json', import.meta.url), JSON.stringify(out, null, 1).replace(/\[\s+(-?\d+),\s+(-?\d+)\s+\]/g, '[$1, $2]') + '\n');
+  console.log(((Date.now() - t0) / 1000).toFixed(1), 's');
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a Tiny War Doggo</title>
+<meta name="description" content="Pose and customise a Warhound kit in the browser, then download it ready to print.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23e9b824'/%3E%3Cpath d='M5 20 15 9h9l4 5-6 4h-7l-3 6z' fill='%231d2120'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<main id="stage" aria-label="3D view">
+  <canvas id="view"></canvas>
+  <div id="handles"></div>
+  <div class="toolbar" role="toolbar" aria-label="View and history">
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+    <span class="rule"></span>
+    <button data-cam="front">Front</button>
+    <button data-cam="side">Side</button>
+    <button data-cam="back">Back</button>
+    <button data-cam="home">Three-quarter</button>
+    <span class="rule"></span>
+    <button id="share">Copy link</button>
+  </div>
+  <p id="clash" role="status" hidden></p>
+  <div id="loading"><p>Unpacking the sprues…</p></div>
+</main>
+<aside id="panel" aria-label="Controls">
+  <header><h1>Build a Tiny War&nbsp;Doggo</h1></header>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-build" aria-controls="build" aria-selected="false">Build</button>
+    <button role="tab" id="tab-pose" aria-controls="pose" aria-selected="true">Pose</button>
+    <button role="tab" id="tab-print" aria-controls="print" aria-selected="false">Print</button>
+  </div>
+  <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden></section>
+  <section id="pose" role="tabpanel" aria-labelledby="tab-pose"></section>
+  <section id="print" role="tabpanel" aria-labelledby="tab-print" hidden></section>
+</aside>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

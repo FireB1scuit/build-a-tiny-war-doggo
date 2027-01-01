@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# Source STLs (430 MB) and reference photos stay local; the site ships the processed meshes in public/models
+original files/
+assembly_instructions/
+*.log
+.lab/

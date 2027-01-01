@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Matrix4, Vector3, BufferGeometry, BufferAttribute, Ray, DoubleSide } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { assemble, defaultBuild, restPose, WEAPONS, JOINTS, jointRange, solveLeg, footMatrix, bodyMatrix } from '../src/rig.js';
+import { splitPieces, PRINT_PRESETS, CUTS } from '../src/pieces.js';
+import { pieceToStl, pinsFor } from '../src/stl.js';
+import { POSES, makePose, mirrorPose } from '../src/poses.js';
+import { readMesh, manifest } from '../tools/node-meshes.mjs';
+
+const cache = new Map();
+const mesh = (id) => {
+  if (!cache.has(id)) {
+    const m = readMesh(id), g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(m.positions, 3)); g.setIndex(new BufferAttribute(m.indices.slice(), 1));
+    cache.set(id, { ...m, bvh: new MeshBVH(g), geo: g });
+  }
+  return cache.get(id);
+};
+const DIR = new Vector3(0.371, 0.593, 0.715).normalize();
+function inside(p, world) {
+  const q = world.clone().applyMatrix4(p.matrix.clone().invert()); let w = 0;
+  for (const h of mesh(p.part).bvh.raycast(new Ray(q, DIR), DoubleSide)) w += h.face.normal.dot(DIR) > 0 ? 1 : -1;
+  return w > 0;
+}
+const poses = { rest: restPose(), bent: { ...restPose(), 'legL.hip': 35, 'legL.knee': 30, 'legL.shin': -20, 'legL.splay': -10, 'legR.splay': -15, 'legR.twist': 10, 'legR.hip': -15, 'legR.shin': 25, waist: 30, 'head.yaw': 10, 'armL.pitch': 10, 'armR.yaw': -10 } };
+
+test('uses the quantities printed on the kit', () => {
+  const n = {}; for (const p of assemble(defaultBuild(), restPose()).parts) if (p.split !== 'rod') n[p.part] = (n[p.part] ?? 0) + 1;
+  for (const [id, m] of Object.entries(manifest)) { const x = / x(\d+)\.stl$/.exec(m.source); if (x && id !== 'plasma-cylinder') assert.equal(n[id], +x[1], `${m.source}`); }
+  assert.equal(assemble({ ...defaultBuild(), weaponL: 'plasma', weaponR: 'plasma' }, restPose()).parts.filter((p) => p.part === 'plasma-cylinder').length, 4);
+});
+
+test('every weapon fits both arms', () => {
+  for (const w of Object.keys(WEAPONS)) for (const p of assemble({ ...defaultBuild(), weaponL: w, weaponR: w }, restPose()).parts) assert.ok(manifest[p.part], p.part);
+});
+
+for (const [name, pose] of Object.entries(poses)) test(`hidden pegs bite into both parts (${name} pose)`, () => {
+  const bad = [];
+  for (const w of Object.keys(WEAPONS)) {
+    const { parts, pins } = assemble({ ...defaultBuild(), weaponL: w, weaponR: w }, pose), by = new Map(parts.map((p) => [p.key, p]));
+    for (const q of pins) {
+      if (w !== 'plasma' && !q.between.some((k) => k.startsWith('weapon'))) continue;
+      const along = (t) => q.a.clone().lerp(q.b, t), ts = Array.from({ length: 21 }, (_, i) => i / 20);
+      for (const k of q.between) { const p = by.get(k); if (p.deform) continue; if (!ts.some((t) => inside(p, along(t)))) bad.push(`${w}: ${q.between.join(' – ')} misses ${k}`); }
+    }
+  }
+  assert.deepEqual([...new Set(bad)], []);
+});
+
+test('parts joined without a peg really overlap', () => {
+  const { parts, pins, joins } = assemble({ ...defaultBuild(), weaponL: 'laser', weaponR: 'plasma' }, restPose()), by = new Map(parts.map((p) => [p.key, p]));
+  const pinned = new Set(pins.map((q) => q.between.join()));
+  const bad = joins.filter((j) => !pinned.has(j.between.join())).filter(({ between: [a, b] }) => {
+    const A = by.get(a), B = by.get(b), M = A.matrix.clone().invert().multiply(B.matrix);
+    return !mesh(A.part).bvh.intersectsGeometry(mesh(B.part).geo, M);
+  });
+  assert.deepEqual(bad.map((j) => j.between.join(' – ')), []);
+});
+
+test('print presets give the promised pieces', () => {
+  const r = assemble(defaultBuild(), restPose()), names = (id) => splitPieces(r, PRINT_PRESETS.find((p) => p.id === id).cuts).map((p) => p.name).sort();
+  assert.deepEqual(names('one'), ['Warhound']);
+  assert.deepEqual(names('sub'), ['Head', 'Left weapon Vulcan Mega-Bolter', 'Legs', 'Right weapon Plasma Blastgun', 'Torso']);
+  assert.deepEqual(names('armour'), ['Carapace', 'Left reactor', 'Left shin armour', 'Right reactor', 'Right shin armour', 'Warhound']);
+  assert.equal(names('both').length, 10);
+});
+
+test('STL output is the right way out, on the bed and to scale', () => {
+  const r = assemble(defaultBuild(), restPose()), cuts = PRINT_PRESETS.find((p) => p.id === 'sub').cuts, keys = new Set(cuts.flatMap((c) => CUTS[c].keys));
+  for (const piece of splitPieces(r, cuts)) {
+    const pins = pinsFor(piece, r.pins, keys), m = new Map(piece.parts.map((p) => [p.part, mesh(p.part)]));
+    const { bytes, triangles, size } = pieceToStl(piece, pins, m, { scale: 2 }), v = new DataView(bytes.buffer, bytes.byteOffset);
+    assert.equal(bytes.length, 84 + triangles * 50); assert.equal(v.getUint32(80, true), triangles);
+    let vol = 0, low = Infinity;
+    for (let t = 0, o = 84; t < triangles; t++, o += 50) {
+      const p = [0, 1, 2].map((k) => [0, 4, 8].map((d) => v.getFloat32(o + 12 + k * 12 + d, true)));
+      vol += (p[0][0] * (p[1][1] * p[2][2] - p[1][2] * p[2][1]) - p[0][1] * (p[1][0] * p[2][2] - p[1][2] * p[2][0]) + p[0][2] * (p[1][0] * p[2][1] - p[1][1] * p[2][0])) / 6;
+      low = Math.min(low, p[0][2], p[1][2], p[2][2]);
+    }
+    assert.ok(vol > 1000, `${piece.name} volume ${vol}`); assert.ok(Math.abs(low) < 1e-3); assert.ok(size.z > 20);
+  }
+});
+
+test('mirrored parts keep outward faces', () => {
+  for (const p of assemble(defaultBuild(), restPose()).parts.filter((q) => q.matrix.determinant() < 0)) assert.match(p.key, /R$/);
+});
+
+test('IK reaches reachable targets and never leaves the limits', () => {
+  const build = defaultBuild();
+  let worst = 0, seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const s of ['L', 'R']) for (let i = 0; i < 60; i++) {
+    const from = restPose(), goal = restPose();
+    for (const k of ['hip', 'splay', 'twist', 'knee', 'shin', 'anklePitch', 'ankleRoll', 'ankleYaw']) { const r = jointRange(`leg${s}.${k}`, build); goal[`leg${s}.${k}`] = r.min + (0.15 + 0.7 * rnd()) * (r.max - r.min); }
+    goal['body.yaw'] = from['body.yaw'] = 20;
+    const { pose, error } = solveLeg(from, s, footMatrix(goal, s), { build }); worst = Math.max(worst, error);
+    for (const j of JOINTS) { const r = jointRange(j.id, build); assert.ok(pose[j.id] >= r.min - 1e-6 && pose[j.id] <= r.max + 1e-6, j.id); }
+  }
+  assert.ok(worst < 1, `worst miss ${worst.toFixed(2)} mm`);
+  const far = footMatrix(restPose(), 'L').premultiply(new Matrix4().makeTranslation(0, -400, 0));
+  const r = solveLeg(restPose(), 'L', far, { build });
+  assert.ok(r.error > 50); for (const j of JOINTS) { const l = jointRange(j.id, build); assert.ok(r.pose[j.id] >= l.min - 1e-6 && r.pose[j.id] <= l.max + 1e-6); }
+});
+
+test('legs mirror each other', () => {
+  const p = { ...restPose(), 'legL.hip': 20, 'legR.hip': 20, 'legL.splay': -8, 'legR.splay': -8, 'legL.twist': 5, 'legR.twist': 5 };
+  const a = new Vector3().setFromMatrixPosition(footMatrix(p, 'L')), b = new Vector3().setFromMatrixPosition(footMatrix(p, 'R'));
+  assert.ok(Math.abs(a.x + b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.z - b.z) < 1e-9);
+  assert.ok(bodyMatrix(p).equals(new Matrix4()));
+});
+
+test('ready-made poses put both soles flat where they should be, for every weapon', () => {
+  for (const { id } of POSES) for (const w of Object.keys(WEAPONS)) {
+    const build = { ...defaultBuild(), weaponL: w, weaponR: w }, p = makePose(id, build);
+    assert.ok(p.miss < 1, `${id} misses by ${p.miss.toFixed(2)} mm`);
+    for (const s of ['L', 'R']) { const up = new Vector3(0, 0, 1).transformDirection(footMatrix(p, s)), t = Math.acos(Math.min(1, up.z)) * 57.3; assert.ok(t < 1.5, `${id} ${s} sole tilts ${t.toFixed(1)} deg`); }
+    for (const [k, v] of Object.entries(mirrorPose(mirrorPose(p, build), build))) assert.ok(Math.abs(v - p[k]) < 40, k);
+  }
+});

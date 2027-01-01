@@ -1,0 +1,88 @@
+// Loads the compact meshes written by tools/build-models.mjs.
+import { BufferGeometry, BufferAttribute } from 'three';
+import { MeshoptDecoder } from 'meshoptimizer';
+
+const BASE = `${import.meta.env.BASE_URL}models/`;
+let manifest;
+const loadManifest = async () => {
+  const r = await fetch(`${BASE}manifest.json`);
+  if (!r.ok) throw new Error(`Could not load manifest.json (${r.status})`);
+  return r.json();
+};
+/** For contexts that only need print meshes (the export worker). */
+export async function initDecoder() { await MeshoptDecoder.ready; manifest ??= await loadManifest(); }
+const printCache = new Map();
+
+async function fetchBytes(name) {
+  const res = await fetch(BASE + name);
+  if (!res.ok) throw new Error(`Could not load ${name} (${res.status})`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Decodes one mesh to { positions: Float32Array (mm, source frame), indices: Uint32Array }. */
+function decode(bytes, d, part) {
+  const q = new Int16Array(d.vertices * 4);
+  MeshoptDecoder.decodeVertexBuffer(new Uint8Array(q.buffer), d.vertices, 8, bytes.subarray(d.offset, d.offset + d.vbytes));
+  const indices = new Uint32Array(d.indices);
+  const at = d.offset + d.vbytes;
+  MeshoptDecoder.decodeIndexBuffer(new Uint8Array(indices.buffer), d.indices, 4, bytes.subarray(at, at + d.ibytes));
+  const positions = new Float32Array(d.vertices * 3);
+  for (let v = 0; v < d.vertices; v++) for (let k = 0; k < 3; k++) positions[v * 3 + k] = q[v * 4 + k] * part.scale + part.centre[k];
+  return { positions, indices };
+}
+
+/** Flat-shaded on hard edges, smooth elsewhere: split normals by crease angle. */
+function toGeometry({ positions, indices }, creaseCos = Math.cos(Math.PI / 5)) {
+  const tris = indices.length / 3, fn = new Float32Array(indices.length);
+  const start = new Uint32Array(positions.length / 3 + 1);
+  for (let t = 0; t < tris; t++) {
+    const [a, b, c] = [indices[t * 3] * 3, indices[t * 3 + 1] * 3, indices[t * 3 + 2] * 3];
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    fn[t * 3] = uy * vz - uz * vy; fn[t * 3 + 1] = uz * vx - ux * vz; fn[t * 3 + 2] = ux * vy - uy * vx;
+    for (let k = 0; k < 3; k++) start[indices[t * 3 + k] + 1]++;
+  }
+  for (let v = 1; v < start.length; v++) start[v] += start[v - 1];
+  const fill = start.slice(), around = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) around[fill[indices[i]]++] = (i / 3) | 0;
+  const len = new Float32Array(tris);
+  for (let t = 0; t < tris; t++) len[t] = Math.hypot(fn[t * 3], fn[t * 3 + 1], fn[t * 3 + 2]) || 1;
+  const P = new Float32Array(indices.length * 3), N = new Float32Array(indices.length * 3);
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i], t = (i / 3) | 0;
+    let x = 0, y = 0, z = 0;
+    for (let j = start[v]; j < start[v + 1]; j++) {
+      const o = around[j];
+      const dot = (fn[o * 3] * fn[t * 3] + fn[o * 3 + 1] * fn[t * 3 + 1] + fn[o * 3 + 2] * fn[t * 3 + 2]) / (len[o] * len[t]);
+      if (dot >= creaseCos) { x += fn[o * 3]; y += fn[o * 3 + 1]; z += fn[o * 3 + 2]; }
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    P.set([positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]], i * 3);
+    N.set([x / l, y / l, z / l], i * 3);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(P, 3));
+  g.setAttribute('normal', new BufferAttribute(N, 3));
+  return g;
+}
+
+/** Loads every preview mesh. Returns Map(id → BufferGeometry) in each part's source frame. */
+export async function loadPreviews() {
+  await MeshoptDecoder.ready;
+  const [m, bytes] = await Promise.all([
+    loadManifest(),
+    fetchBytes('preview.bin'),
+  ]);
+  manifest = m;
+  return new Map(Object.entries(m).map(([id, part]) => [id, toGeometry(decode(bytes, part.preview, part))]));
+}
+
+/** Full-detail mesh for export. */
+export function loadPrintMesh(id) {
+  if (!printCache.has(id)) {
+    const job = fetchBytes(`${id}.bin`).then((b) => decode(b, manifest[id].print, manifest[id]));
+    job.catch(() => printCache.delete(id));
+    printCache.set(id, job);
+  }
+  return printCache.get(id);
+}
